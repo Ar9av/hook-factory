@@ -184,6 +184,8 @@ export interface Scope {
   /** Path relative to project root, or absolute (may start with `~`). */
   file: string
   format: ConfigFormat
+  /** Overrides the adapter's container key, for agents that nest differently per file. */
+  container?: string | null
 }
 
 export interface RenderContext {

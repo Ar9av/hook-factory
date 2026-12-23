@@ -1,5 +1,5 @@
 import type { Adapter, CanonicalEvent, HookEvent, RenderContext, RenderResult } from '../core/types.js'
-import { expandPath } from '../core/fs.js'
+import { expandPath, serialize } from '../core/fs.js'
 import { mergeEventMap, mergeManagedArray, revertEventMap, revertManagedArray, tag } from '../core/merge.js'
 import { claudeStyleEmit, claudeStyleParse } from './claude-style.js'
 
@@ -83,7 +83,16 @@ export const cursor: Adapter = {
       return { code: 0, stdout: JSON.stringify({ followup_message: decision.message }) }
     }
     if (decision.kind === 'deny') {
-      return { code: 2, stderr: decision.reason, stdout: JSON.stringify({ permission: 'deny', userMessage: decision.reason }) }
+      // Exit 0: exit 2 also blocks, but Cursor then discards this JSON. Permission
+      // hooks validate their schema, so send only the fields each event documents.
+      const user_message = decision.reason
+      const body =
+        ev.event === 'userPromptSubmit'
+          ? { continue: false, user_message }
+          : ev.event === 'preReadFile' || ev.event === 'subagentStart'
+            ? { permission: 'deny', user_message }
+            : { permission: 'deny', user_message, agent_message: decision.reason }
+      return { code: 0, stdout: JSON.stringify(body) }
     }
     if (decision.kind === 'ask') return { code: 0, stdout: JSON.stringify({ permission: 'ask' }) }
     if (decision.kind === 'allow') return { code: 0, stdout: JSON.stringify({ permission: 'allow' }) }
@@ -92,8 +101,22 @@ export const cursor: Adapter = {
 }
 
 // --- Crush -----------------------------------------------------------------
-// `crush.json` -> `hooks.PreToolUse: [{ name, matcher, command, timeout }]`.
-// PreToolUse is the only event Crush implements today.
+// `crush.json` -> `hooks.<Event>: [{ name, matcher, command, timeout }]`.
+// `matcher` is only accepted on the tool events.
+
+const CRUSH_EVENTS: Partial<Record<CanonicalEvent, string>> = {
+  sessionStart: 'SessionStart',
+  sessionEnd: 'SessionEnd',
+  userPromptSubmit: 'TurnStart',
+  preToolUse: 'PreToolUse',
+  postToolUse: 'PostToolUse',
+  postToolUseFailure: 'PostToolUseFailure',
+  permissionRequest: 'PermissionRequest',
+  preCompact: 'PreCompact',
+  postCompact: 'PostCompact',
+  stop: 'TurnEnd',
+}
+const CRUSH_TOOL_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']
 
 export const crush: Adapter = {
   id: 'crush',
@@ -102,11 +125,11 @@ export const crush: Adapter = {
   install: 'write',
   docs: 'https://github.com/charmbracelet/crush',
   notes: [
-    'PreToolUse is the only event Crush supports so far.',
+    'Only PreToolUse can block a tool call. Events other than PreToolUse need a recent Crush (documented as of v1.0.0); an unknown event name is a config error.',
     'Crush spells denial `"decision": "deny"`, not `"block"` — a hook copied from goose will silently lose its reason. hook-factory emits exit 2 + stderr, which is verified to work.',
-    'Sub-agent tool calls are not intercepted, only the top-level agent.',
+    'Tool events fire for sub-agents too; TurnStart and TurnEnd fire for the top-level agent only.',
   ],
-  events: { preToolUse: 'PreToolUse' },
+  events: CRUSH_EVENTS,
   blocking: ['preToolUse'],
   scopes: {
     project: { file: 'crush.json', format: 'json' },
@@ -114,21 +137,23 @@ export const crush: Adapter = {
   },
   render(ctx) {
     const file = ctx.scope === 'user' ? '~/.config/crush/crush.json' : 'crush.json'
-    const entries = new Map<string, unknown>()
+    const byEvent: Record<string, Map<string, unknown>> = {}
     for (const hook of ctx.hooks) {
-      if (hook.event !== 'preToolUse') continue
-      const matcher = hook.toolMatcher ?? '.*'
-      entries.set(
-        matcher,
+      const native = CRUSH_EVENTS[hook.event]
+      if (!native) continue
+      const matcher = CRUSH_TOOL_EVENTS.includes(native) ? hook.toolMatcher ?? '.*' : undefined
+      byEvent[native] ??= new Map()
+      byEvent[native]!.set(
+        matcher ?? '',
         tag({
-          name: `hook-factory-${matcher.replace(/[^a-z0-9]+/gi, '-')}`,
-          matcher,
-          command: `${ctx.runner} run --agent crush --event PreToolUse`,
+          name: `hook-factory-${(matcher ?? native).replace(/[^a-z0-9]+/gi, '-')}`,
+          ...(matcher ? { matcher } : {}),
+          command: `${ctx.runner} run --agent crush --event ${native}`,
           timeout: Math.ceil((hook.timeoutMs ?? 30_000) / 1000),
         }),
       )
     }
-    const eventMap: Record<string, unknown[]> = entries.size ? { PreToolUse: [...entries.values()] } : {}
+    const eventMap = Object.fromEntries(Object.entries(byEvent).map(([native, m]) => [native, [...m.values()]]))
     return {
       files: [
         {
@@ -143,7 +168,8 @@ export const crush: Adapter = {
     }
   },
   parse(raw, nativeEvent) {
-    return claudeStyleParse(raw, nativeEvent, 'crush', 'preToolUse')
+    const canonical = (Object.entries(CRUSH_EVENTS).find(([, v]) => v === nativeEvent)?.[0] as CanonicalEvent) ?? 'preToolUse'
+    return claudeStyleParse(raw, nativeEvent, 'crush', canonical)
   },
   emit(decision) {
     if (!decision) return { code: 0 }
@@ -240,7 +266,8 @@ export const goose: Adapter = {
 }
 
 // --- Kimi Code -------------------------------------------------------------
-// TOML `[[hooks]]` array-of-tables in `~/.kimi-code/config.toml`.
+// TOML `[[hooks]]` array-of-tables in `~/.kimi-code/config.toml`. Kimi reads
+// hooks from that user file only; a project `.kimi-code/config.toml` is ignored.
 
 const KIMI_EVENTS: Partial<Record<CanonicalEvent, string>> = {
   sessionStart: 'SessionStart',
@@ -264,15 +291,17 @@ export const kimiCode: Adapter = {
   status: 'supported',
   install: 'write',
   docs: 'https://platform.moonshot.ai/docs/kimi-code',
-  notes: ['Kimi fails open: a hook that errors never interrupts the workflow.'],
+  notes: [
+    'Kimi fails open: a hook that errors never interrupts the workflow.',
+    'Kimi reads hooks only from `~/.kimi-code/config.toml`. A project-scope sync prints the block to paste there; `--scope user` writes it.',
+  ],
   events: KIMI_EVENTS,
   blocking: ['preToolUse', 'userPromptSubmit', 'stop'],
   scopes: {
-    project: { file: '.kimi-code/config.toml', format: 'toml' },
     user: { file: '~/.kimi-code/config.toml', format: 'toml' },
   },
   render(ctx) {
-    const file = ctx.scope === 'user' ? '~/.kimi-code/config.toml' : '.kimi-code/config.toml'
+    const path = expandPath('~/.kimi-code/config.toml', ctx.projectDir)
     const seen = new Set<string>()
     const entries: unknown[] = []
     for (const hook of ctx.hooks) {
@@ -291,10 +320,27 @@ export const kimiCode: Adapter = {
         }),
       )
     }
+    if (ctx.scope !== 'user') {
+      // Don't let a repo-local sync rewrite a home-dir file, least of all through
+      // our lossy TOML round-trip. Print the block instead.
+      if (entries.length === 0) return { files: [], snippets: [], extras: [] }
+      return {
+        files: [],
+        snippets: [
+          {
+            path,
+            format: 'toml',
+            content: serialize('toml', { hooks: entries }),
+            instructions: 'Kimi has no project-level hooks. Add this to your user config, then run `/reload`.',
+          },
+        ],
+        extras: [],
+      }
+    }
     return {
       files: [
         {
-          path: expandPath(file, ctx.projectDir),
+          path,
           format: 'toml',
           apply: (existing) => mergeManagedArray(existing, 'hooks', entries),
           revert: (existing) => revertManagedArray(existing, 'hooks'),
@@ -309,10 +355,9 @@ export const kimiCode: Adapter = {
     return claudeStyleParse(raw, nativeEvent, 'kimi-code', canonical)
   },
   emit(decision, ev) {
-    // Kimi blocks Stop via JSON stdout with exit 0, not exit 2.
-    if (decision?.kind === 'continue' || (decision?.kind === 'deny' && ev.event === 'stop')) {
-      const reason = decision.kind === 'continue' ? decision.message : decision.reason
-      return { code: 0, stdout: JSON.stringify({ decision: 'block', reason }) }
+    // Kimi ignores a top-level `decision: "block"`; Stop takes the same exit 2 + stderr as a deny.
+    if (decision?.kind === 'continue') {
+      return claudeStyleEmit({ kind: 'deny', reason: decision.message ?? 'hook-factory: keep going' }, ev)
     }
     return claudeStyleEmit(decision, ev)
   },

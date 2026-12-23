@@ -76,6 +76,7 @@ export const geminiCli: Adapter = claudeStyle({
   events: {
     sessionStart: 'SessionStart',
     sessionEnd: 'SessionEnd',
+    userPromptSubmit: 'BeforeAgent',
     preToolUse: 'BeforeTool',
     postToolUse: 'AfterTool',
     preModel: 'BeforeModel',
@@ -84,14 +85,14 @@ export const geminiCli: Adapter = claudeStyle({
     notification: 'Notification',
     stop: 'AfterAgent',
   },
-  blocking: ['preToolUse', 'postToolUse', 'preModel', 'postModel', 'stop'],
+  blocking: ['userPromptSubmit', 'preToolUse', 'postToolUse', 'preModel', 'postModel', 'stop'],
   scopes: {
     project: { file: '.gemini/settings.json', format: 'json' },
     user: { file: '~/.gemini/settings.json', format: 'json' },
   },
   timeout: { key: 'timeout', unit: 'ms' },
   requireName: true,
-  noMatcherEvents: ['SessionStart', 'SessionEnd', 'Notification', 'AfterAgent'],
+  noMatcherEvents: ['SessionStart', 'SessionEnd', 'Notification', 'BeforeAgent', 'AfterAgent'],
 })
 
 export const qwenCode: Adapter = claudeStyle({
@@ -144,7 +145,7 @@ export const auggie: Adapter = claudeStyle({
     project: { file: '.augment/settings.json', format: 'json' },
     user: { file: '~/.augment/settings.json', format: 'json' },
   },
-  timeout: { key: 'timeout', unit: 's' },
+  timeout: { key: 'timeout', unit: 'ms' },
   noMatcherEvents: ['SessionStart', 'SessionEnd', 'Stop'],
 })
 
@@ -191,7 +192,7 @@ export const devinCli: Adapter = claudeStyle({
   blocking: ['preToolUse', 'permissionRequest', 'stop'],
   scopes: {
     project: { file: '.devin/hooks.v1.json', format: 'json' },
-    user: { file: '~/.config/devin/hooks.v1.json', format: 'json' },
+    user: { file: '~/.config/devin/config.json', format: 'json', container: 'hooks' },
   },
   container: null,
   timeout: { key: 'timeout', unit: 's' },
@@ -261,6 +262,7 @@ export const googleAntigravity: Adapter = claudeStyle({
   notes: [
     'Antigravity has no flat `tool_name`/`tool_input` on stdin — it nests them under `toolCall.name`/`toolCall.args`. hook-factory normalizes this.',
     'Valid PreToolUse decisions are allow / deny / ask / force_ask. `block` is not accepted.',
+    'Antigravity fails open on any non-zero exit, 2 included, so every decision is sent as JSON with exit 0.',
   ],
   events: {
     preToolUse: 'PreToolUse',
@@ -274,8 +276,11 @@ export const googleAntigravity: Adapter = claudeStyle({
     project: { file: '.agents/hooks.json', format: 'json' },
     user: { file: '~/.gemini/config/hooks.json', format: 'json' },
   },
-  container: null,
+  // Antigravity nests events under an arbitrary hook name, not at the file root.
+  container: 'hook-factory',
   timeout: { key: 'timeout', unit: 's' },
+  noMatcherEvents: ['PreInvocation', 'PostInvocation', 'Stop'],
+  flatEvents: ['PreInvocation', 'PostInvocation', 'Stop'],
   parse: (raw, nativeEvent, id) => {
     const toolCall = (raw.toolCall ?? {}) as Record<string, unknown>
     const args = (toolCall.args ?? {}) as Record<string, unknown>
@@ -309,7 +314,20 @@ export const googleAntigravity: Adapter = claudeStyle({
     if (!decision) return { code: 0 }
     switch (decision.kind) {
       case 'deny':
-        return { code: 2, stderr: decision.reason, stdout: JSON.stringify({ decision: 'deny', reason: decision.reason }) }
+        if (ev.event === 'preModel') {
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              injectSteps: [{ errorMessage: { userMessage: decision.reason } }],
+              terminationBehavior: 'terminate',
+            }),
+          }
+        }
+        // On Stop, anything but `continue` lets the agent stop.
+        return {
+          code: 0,
+          stdout: JSON.stringify({ decision: ev.event === 'stop' ? 'continue' : 'deny', reason: decision.reason }),
+        }
       case 'ask':
         return { code: 0, stdout: JSON.stringify({ decision: 'ask', reason: decision.reason }) }
       case 'allow':
