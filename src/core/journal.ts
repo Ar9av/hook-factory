@@ -110,7 +110,13 @@ export function toEntry(ev: HookEvent, result: DispatchResult, ms: number, candi
 export function write(projectDir: string, entry: JournalEntry): void {
   try {
     const path = journalPath(projectDir)
-    mkdirSync(dirname(path), { recursive: true })
+    // Not `recursive`: on Node 20 and 22 that can spin forever when the parent
+    // can't hold a new folder (e.g. /proc), which would hang the agent's tool call.
+    try {
+      mkdirSync(dirname(path))
+    } catch {
+      // Usually it already exists. If not, the append below fails and is swallowed.
+    }
     if (existsSync(path) && statSync(path).size > MAX_BYTES) {
       renameSync(path, path + '.1')
     }
