@@ -37,6 +37,7 @@ const ASKS: Record<string, CanonicalEvent[]> = {
   'continue-cli': ['preToolUse'],
   cursor: ['preShell'],
   'factory-droid': ['preToolUse'],
+  'github-copilot': ['preToolUse'],
   'google-antigravity': ['preToolUse'],
   'qwen-code': ['preToolUse'],
 }

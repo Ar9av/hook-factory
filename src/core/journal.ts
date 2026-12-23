@@ -110,7 +110,9 @@ export function toEntry(ev: HookEvent, result: DispatchResult, ms: number, candi
 export function write(projectDir: string, entry: JournalEntry): void {
   try {
     const path = journalPath(projectDir)
-    mkdirSync(dirname(path), { recursive: true })
+    // Not recursive: the project exists, and on Linux Node 20 and 22 spin forever
+    // on a recursive mkdir under /proc, which would hang the tool call.
+    if (!existsSync(dirname(path))) mkdirSync(dirname(path))
     if (existsSync(path) && statSync(path).size > MAX_BYTES) {
       renameSync(path, path + '.1')
     }
