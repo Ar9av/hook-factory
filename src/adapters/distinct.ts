@@ -334,8 +334,7 @@ export const kimiCode: Adapter = {
       )
     }
     if (ctx.scope !== 'user') {
-      // Don't let a repo-local sync rewrite a home-dir file, least of all through
-      // our lossy TOML round-trip. Print the block instead.
+      // Don't let a repo-local sync rewrite a home-dir file. Print the block instead.
       if (entries.length === 0) return { files: [], snippets: [], extras: [] }
       return {
         files: [],

@@ -4,7 +4,7 @@ import { defineHooks, onPreToolUse, onStop, match, deny, allow, reduceDecisions,
 import { secretGuard, dangerousCommands, protectPaths } from '../dist/plugins/index.js'
 import { buildRegistry } from '../dist/adapters/index.js'
 import { mergeEventMap, revertEventMap } from '../dist/core/merge.js'
-import { parseJsonish, emitToml, parseToml, emitYaml } from '../dist/core/fs.js'
+import { parseJsonish, emitYaml } from '../dist/core/fs.js'
 
 const registry = buildRegistry()
 
@@ -251,12 +251,6 @@ test('JSON5 comments and trailing commas parse', () => {
     "b": [1, 2,],
   }`)
   assert.deepEqual(v, { a: 1, b: [1, 2] })
-})
-
-test('TOML array-of-tables survives a round trip', () => {
-  const value = { hooks: [{ event: 'PreToolUse', command: 'hf', timeout: 30 }] }
-  const parsed = parseToml(emitToml(value))
-  assert.deepEqual(parsed, value)
 })
 
 test('YAML emitter quotes strings that would otherwise change meaning', () => {

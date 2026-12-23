@@ -201,7 +201,10 @@ export interface RenderedFile {
   /** Resolved absolute path we intend to write. */
   path: string
   format: ConfigFormat
-  /** Merge our managed content into the file's existing parsed value. */
+  /**
+   * Merge our managed content into the file's existing parsed value. TOML files
+   * are edited as text, so there this gets `{}` and returns only tagged entries.
+   */
   apply(existing: unknown): unknown
   /** Strip our managed content back out. Used by `hf remove`. */
   revert(existing: unknown): unknown

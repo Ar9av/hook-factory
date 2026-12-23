@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, rename } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, resolve, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
+import { MANAGED_KEY, isManaged } from './merge.js'
 import type { ConfigFormat } from './types.js'
 
 export function expandPath(p: string, projectDir: string): string {
@@ -23,8 +24,6 @@ export async function readConfigFile(path: string, format: ConfigFormat): Promis
     case 'json':
     case 'json5':
       return parseJsonish(text)
-    case 'toml':
-      return parseToml(text)
     case 'yaml':
       return parseYamlShallow(text)
     default:
@@ -102,52 +101,106 @@ export function parseJsonish(text: string): unknown {
 }
 
 // --- TOML ------------------------------------------------------------------
-// Only what hook-factory needs: top-level key/values, [tables], and
-// [[array-of-tables]] — which is exactly the shape Kimi Code and Codex use.
+// We never parse a user's TOML into values and write it back: that loses
+// comments, number formats and anything else we don't model. Instead we find the
+// `[[table]]` blocks we tagged, cut them out of the text, and append fresh ones.
 
-export function parseToml(text: string): Record<string, unknown> {
-  const root: Record<string, unknown> = {}
-  let cur: Record<string, unknown> = root
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    const arrTable = /^\[\[([^\]]+)\]\]$/.exec(line)
-    if (arrTable) {
-      const key = arrTable[1]!.trim()
-      const arr = (root[key] as unknown[]) ?? []
-      cur = {}
-      arr.push(cur)
-      root[key] = arr
-      continue
-    }
-    const table = /^\[([^\]]+)\]$/.exec(line)
-    if (table) {
-      const key = table[1]!.trim()
-      const t = (root[key] as Record<string, unknown>) ?? {}
-      root[key] = t
-      cur = t
-      continue
-    }
-    const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line)
-    if (kv) cur[kv[1]!] = parseTomlValue(kv[2]!.trim())
-  }
-  return root
+const TOML_TOKEN =
+  /"""(?:\\[\s\S]|[^\\])*?"""+|'''[\s\S]*?'''+|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|[[{]|[\]}]|\n|[^"'#[\]{}\n]+/y
+
+interface TomlStatement {
+  /** Offset of the start of the statement's first line. */
+  start: number
+  /** Offset just past the newline that ends it. */
+  end: number
+  src: string
 }
 
-function parseTomlValue(v: string): unknown {
-  if (v.startsWith('"') || v.startsWith("'")) return v.slice(1, -1)
-  if (v === 'true') return true
-  if (v === 'false') return false
-  if (/^-?\d+$/.test(v)) return Number(v)
-  if (/^-?\d*\.\d+$/.test(v)) return Number(v)
-  if (v.startsWith('[')) {
-    try {
-      return JSON.parse(v.replace(/'/g, '"').replace(/,\s*\]/, ']'))
-    } catch {
-      return v
+/** Split into headers and key/value pairs, seeing through multi-line strings and arrays. */
+function tomlStatements(text: string): TomlStatement[] {
+  const out: TomlStatement[] = []
+  let depth = 0
+  let start = 0
+  let open = false
+  let pos = 0
+  const close = (end: number) => {
+    if (open) out.push({ start, end, src: text.slice(start, end).trim() })
+    open = false
+    start = end
+  }
+  while (pos < text.length) {
+    TOML_TOKEN.lastIndex = pos
+    const tok = TOML_TOKEN.exec(text)?.[0]
+    if (tok === undefined) throw new Error('unterminated string')
+    pos += tok.length
+    if (tok === '\n') {
+      if (depth === 0) close(pos)
+      continue
+    }
+    if (tok === '[' || tok === '{') depth++
+    else if ((tok === ']' || tok === '}') && --depth < 0) throw new Error('unbalanced bracket')
+    if (!tok.startsWith('#') && tok.trim()) open = true
+  }
+  if (depth > 0) throw new Error('unclosed bracket')
+  close(pos)
+  return out
+}
+
+function tomlHeader(src: string): { name: string; array: boolean } | undefined {
+  const m = /^\[(\[?)([^\]]*)\]/.exec(src)
+  return m ? { name: m[2]!.replace(/\s/g, ''), array: m[1] === '[' } : undefined
+}
+
+function stripManagedToml(text: string): string {
+  const blocks: { name: string; array: boolean; start: number; end: number; managed: boolean }[] = []
+  for (const s of tomlStatements(text)) {
+    const cur = blocks.at(-1)
+    const header = tomlHeader(s.src)
+    if (header && !(cur?.managed && header.name.startsWith(`${cur.name}.`))) {
+      blocks.push({ ...header, start: s.start, end: s.end, managed: false })
+    } else if (cur) {
+      // A block ends at its last key, so comments before the next table stay put.
+      cur.end = s.end
+      if (cur.array && new RegExp(`^${MANAGED_KEY}\\s*=\\s*true\\b`).test(s.src)) cur.managed = true
     }
   }
-  return v
+  let out = text
+  for (const b of blocks.filter((b) => b.managed).reverse()) {
+    const tail = out.slice(b.end)
+    // Take back the one newline we put before the block, unless that would glue
+    // the previous line onto whatever the user has since written after us.
+    const head = out.slice(0, b.start).replace(tail ? /(^|\n)\r?\n$/ : /()\r?\n$/, '$1')
+    out = head + tail
+  }
+  return out
+}
+
+/**
+ * Replace our tagged `[[key]]` blocks in `text` with `managed`, leaving every
+ * other byte alone. An empty `managed` removes them, restoring the original.
+ */
+export function spliceManagedToml(text: string, managed: Record<string, unknown>): string {
+  const base = stripManagedToml(text)
+  const statements = tomlStatements(base)
+  for (const [key, entries] of Object.entries(managed)) {
+    if (!Array.isArray(entries) || !entries.every(isManaged)) {
+      throw new Error(`only tagged [[${key}]] entries can be written to a TOML config`)
+    }
+    // `[[hooks]]` after `hooks = [...]` or `[hooks]` is a duplicate key, which
+    // would stop the agent from loading its config at all.
+    let inRoot = true
+    for (const { src } of statements) {
+      const header = tomlHeader(src)
+      if (header) inRoot = false
+      if (header?.array && header.name === key) break
+      const clash = header
+        ? header.name === key || header.name.startsWith(`${key}.`)
+        : inRoot && new RegExp(`^(["']?)${key}\\1\\s*[.=]`).test(src)
+      if (clash) throw new Error(`\`${key}\` is already defined as \`${src.split('\n')[0]}\`; rewrite it as [[${key}]] blocks (or delete it if empty) and sync again`)
+    }
+  }
+  const block = emitToml(managed)
+  return base && block ? `${base}\n${block}` : base + block
 }
 
 export function emitToml(obj: Record<string, unknown>): string {
