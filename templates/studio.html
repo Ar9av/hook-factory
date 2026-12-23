@@ -236,7 +236,7 @@ const ACTIONS = {
 const BLUEPRINTS = [
   { name: 'No sudo', on: 'preToolUse', if: [{ type: 'shell', value: '/\\bsudo\\b/' }], then: { type: 'deny', text: 'No sudo from the agent. Ask me to run it.' } },
   { name: 'Hands off migrations', on: 'preToolUse', if: [{ type: 'edit', value: 'migrations/**' }], then: { type: 'deny', text: 'Migrations are written by hand.' } },
-  { name: 'Keep .env private', on: 'preToolUse', if: [{ type: 'read', value: '.env*' }], then: { type: 'deny', text: 'Env files hold credentials. Use .env.example.' } },
+  { name: 'Keep .env private', on: 'preToolUse', if: [{ type: 'read', value: '.env*' }, { type: 'path', value: '.env.example', not: true }], then: { type: 'deny', text: 'Env files hold credentials. Use .env.example.' } },
   { name: 'Careful with production', on: 'userPromptSubmit', if: [{ type: 'prompt', value: '/\\bprod(uction)?\\b/i' }], then: { type: 'inject', text: 'This may touch production. Show the plan before changing anything.' } },
 ]
 
@@ -270,11 +270,16 @@ function newRule(from = {}) {
   return r
 }
 
+const TOOL_TRIGGERS = ['preToolUse', 'postToolUse', 'postToolUseFailure', 'permissionRequest', 'preShell', 'postShell', 'preReadFile', 'postFileEdit']
+const canMatch = (c, on) => c.not || (c.type === 'prompt' ? on === 'userPromptSubmit' : TOOL_TRIGGERS.includes(on))
+
 /* What stops this line being saved, in the order you would fix it. */
 function missing(r) {
   if (!r.on) return 'Needs a trigger: drop a yellow block at the start.'
   if (!r.then) return 'Needs an action: drop a block at the end.'
   if (r.then.type === 'keepGoing' && !['stop', 'subagentStop'].includes(r.on)) return '"Keep it working" only works with a "tries to stop" trigger.'
+  const dead = r.if.find((c) => !canMatch(c, r.on))
+  if (dead) return `"${CHECKS[dead.type][0]}" can never match "${TRIGGERS[r.on].toLowerCase()}". Remove it or change the trigger.`
   const blank = r.if.find((c) => ['path', 'prompt', 'content', 'tool'].includes(c.type) && !c.value)
   if (blank) return `"${CHECKS[blank.type][0]}" is empty.`
   if (!['ask', 'allow'].includes(r.then.type) && !r.then.text?.trim()) return `"${ACTIONS[r.then.type][0]}" needs a message.`
@@ -292,7 +297,7 @@ function coverage(r) {
   const good = on.length - never.length - weak.length
   const names = (list) => esc(list.map((a) => a.name).join(', '))
   return [
-    `<b>Works on ${good} of ${on.length} agents.</b>`,
+    `<b>${asking || ['deny', 'keepGoing'].includes(r.then.type) ? 'Works' : 'Triggers'} on ${good} of ${on.length} agents.</b>`,
     weak.length ? `<span class="bad">${asking ? "Won't ask, just carries on" : "Can't stop"}:</span> ${names(weak)}.` : '',
     never.length ? `<span class="bad">Never triggers:</span> ${names(never)}.` : '',
   ].join(' ')

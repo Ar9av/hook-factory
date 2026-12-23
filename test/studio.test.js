@@ -37,6 +37,22 @@ test('rules: a regex check stays stateless, and `not` and `and` compose', () => 
   assert.deepEqual([not.match(ev), not.match({ ...ev, command: 'ls' })], [false, true])
 })
 
+test('studio page: ready-made lines are valid, and the .env one spares .env.example', () => {
+  const html = readFileSync(new URL('../templates/studio.html', import.meta.url), 'utf8')
+  const lines = new Function(`return ${/const BLUEPRINTS = (\[[\s\S]*?\n\])/.exec(html)[1]}`)().map((l, i) => ({ id: `l${i}`, ...l }))
+  for (const l of lines) assert.deepEqual(ruleProblems(l), [], l.name)
+  const env = ruleToHook(lines.find((l) => l.name.includes('.env')))
+  const reads = (filePath) => env.match({ event: 'preToolUse', toolName: 'Read', filePath, raw: {} })
+  assert.deepEqual(['.env', 'app/.env.local', '.env.example', 'app/.env.example'].map(reads), [true, true, false, false])
+})
+
+test('rules: a stop rule holds the agent once, not forever', () => {
+  const hook = ruleToHook({ id: 'more', on: 'stop', if: [], then: { type: 'keepGoing', text: 'run the tests' } })
+  assert.equal(hook.match({ event: 'stop', raw: {} }), true)
+  assert.equal(hook.match({ event: 'stop', raw: { stop_hook_active: true } }), false)
+  assert.equal(hook.match({ event: 'stop', raw: { loop_count: 1 } }), false)
+})
+
 test('rules: broken ones are named, and never take the good ones down', async () => {
   assert.deepEqual(ruleProblems(NO_SUDO), [])
   for (const bad of [

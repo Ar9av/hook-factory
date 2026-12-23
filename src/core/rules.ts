@@ -4,7 +4,7 @@ import { allow, ask, deny, inject, keepGoing, notify, warn } from './actions.js'
 import { defineHooks } from './define.js'
 import { on } from './events.js'
 import { match } from './match.js'
-import { CANONICAL_EVENTS, type CanonicalEvent, type Hook, type HookHandler, type Matcher, type Plugin } from './types.js'
+import { CANONICAL_EVENTS, type CanonicalEvent, type Hook, type HookEvent, type HookHandler, type Matcher, type Plugin } from './types.js'
 
 /**
  * Hooks as data: what `hf studio` edits. They live in `hooks.rules.json` next to
@@ -129,8 +129,15 @@ function handler(then: Rule['then']): HookHandler {
   }
 }
 
+/** The agent is already running because a stop hook held it back. Hold it again and it never finishes. */
+function alreadyHeld(ev: HookEvent): boolean {
+  return ev.raw.stop_hook_active === true || ev.raw.stopHookActive === true || Number(ev.raw.loop_count) > 0
+}
+
 export function ruleToHook(rule: Rule): Hook {
-  return on(rule.on, match.and(...rule.if.map(checkMatcher)), handler(rule.then), {
+  const stops = rule.on === 'stop' || rule.on === 'subagentStop'
+  const checks = [...(stops ? [match.not(alreadyHeld)] : []), ...rule.if.map(checkMatcher)]
+  return on(rule.on, match.and(...checks), handler(rule.then), {
     id: `studio/${rule.id}`,
     description: rule.name || undefined,
     enabled: rule.enabled !== false,

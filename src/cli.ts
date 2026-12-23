@@ -148,6 +148,8 @@ async function main() {
     case 'studio':
       return cmdStudio(args)
     case 'watch':
+      // It follows forever, so a closed pipe (`| head`) means we're done.
+      process.stdout.on('error', () => process.exit(0))
     case 'w':
       return cmdWatch(args)
     default:

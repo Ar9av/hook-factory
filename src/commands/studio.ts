@@ -31,13 +31,12 @@ const MAX_BODY = 1_000_000
 /** Plugins that only inspect the call, so the test bench can run them for real. */
 const PURE_PLUGINS = ['secret-guard', 'no-rm-rf', 'prompt-scrub']
 
-/** Agents documented to honour `ask`, and where. The rest ignore it and run the tool, so the page says so. */
+/** Agents that document `ask` in the shape we send, and where. The rest ignore it and run the tool, so the page says so. */
 const ASKS: Record<string, CanonicalEvent[]> = {
   'claude-code': ['preToolUse'],
   'continue-cli': ['preToolUse'],
   cursor: ['preShell'],
   'factory-droid': ['preToolUse'],
-  'github-copilot': ['preToolUse'],
   'google-antigravity': ['preToolUse'],
   'qwen-code': ['preToolUse'],
 }
@@ -183,11 +182,11 @@ class Studio {
     const registry = buildRegistry()
     if (!Array.isArray(agents) || agents.some((a) => typeof a !== 'string' || !registry.has(a))) throw new BadRequest('unknown agent')
 
-    const { path, src, current } = await readAgents({ _: [], flags: { config: this.configPath } })
+    const current = (await loadConfig(this.configPath)).agents.map(resolveAgentId)
     // Agents from custom adapters aren't on screen, so keep them rather than drop them.
-    const custom = current.filter((a) => !registry.has(resolveAgentId(a)))
-    const wanted = [...new Set([...(agents as string[]), ...custom])]
-    if ([...current].map(resolveAgentId).sort().join() !== [...wanted].sort().join()) {
+    const wanted = [...new Set([...(agents as string[]), ...current.filter((a) => !registry.has(a))])]
+    if ([...current].sort().join() !== [...wanted].sort().join()) {
+      const { path, src } = await readAgents({ _: [], flags: { config: this.configPath } })
       await writeFile(path, replaceAgents(src, wanted), 'utf8')
     }
     writeRules(this.dir, next)

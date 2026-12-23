@@ -56,3 +56,22 @@ test('sync still writes when the reader of its output goes away', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('watch ends when its reader goes away', { timeout: 15_000 }, async () => {
+  const dir = project(['claude-code'])
+  const child = spawn(process.execPath, [CLI, 'watch', '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] })
+  child.stdout.destroy()
+  const closed = new Promise((resolve) => child.on('close', resolve))
+  const feed = setInterval(() => {
+    const run = spawn(process.execPath, [CLI, 'run', '--agent', 'claude-code', '--event', 'PreToolUse'], { cwd: dir, stdio: ['pipe', 'ignore', 'ignore'] })
+    run.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: dir }))
+  }, 400)
+  try {
+    assert.equal(await closed, 0)
+  } finally {
+    clearInterval(feed)
+    child.kill()
+    await new Promise((r) => setTimeout(r, 500)) // let the last feeder finish before removing its folder
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
