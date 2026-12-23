@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
 import { BUILTIN_ADAPTERS, buildRegistry, resolveAgentId } from '../dist/adapters/index.js'
 import { CANONICAL_EVENTS, BLOCKABLE_EVENTS } from '../dist/index.js'
 
@@ -101,8 +102,123 @@ test('render produces a path for every write-mode adapter', () => {
   for (const a of BUILTIN_ADAPTERS.filter((x) => x.install === 'write')) {
     if (!a.events.preToolUse) continue
     const r = a.render({ hooks, runner: 'hf', projectDir: '/tmp/p', scope: 'project' })
-    const targets = [...r.files.map((f) => f.path), ...r.extras.map((e) => e.path)]
+    const targets = [...r.files, ...r.extras, ...r.snippets].map((t) => t.path)
     assert.ok(targets.length > 0, `${a.id} rendered nothing`)
     for (const p of targets) assert.ok(p.startsWith('/'), `${a.id} produced a relative path: ${p}`)
   }
+})
+
+// --- Exact deny contracts, per agent-manual --------------------------------
+
+const REASON = 'nope'
+const emit = (id, event, decision = { kind: 'deny', reason: REASON }) => {
+  const a = registry.get(id)
+  const { stdout, ...rest } = a.emit(decision, a.parse({ cwd: '/tmp' }, a.events[event]))
+  return { ...rest, stdout: stdout && JSON.parse(stdout) }
+}
+const hook = (event, extra = {}) => ({ id: event, event, handler: () => undefined, enabled: true, ...extra })
+const render = (id, hooks, scope = 'project') =>
+  registry.get(id).render({ hooks, runner: 'hf', projectDir: '/tmp/p', scope })
+
+test('antigravity denies with exit 0, since it ignores hooks that exit non-zero', () => {
+  assert.deepEqual(emit('google-antigravity', 'preToolUse'), { code: 0, stdout: { decision: 'deny', reason: REASON } })
+  assert.deepEqual(emit('google-antigravity', 'preModel'), {
+    code: 0,
+    stdout: { injectSteps: [{ errorMessage: { userMessage: REASON } }], terminationBehavior: 'terminate' },
+  })
+  assert.deepEqual(emit('google-antigravity', 'stop'), { code: 0, stdout: { decision: 'continue', reason: REASON } })
+})
+
+test('antigravity nests events under a hook name and sweeps up old root-level entries', () => {
+  const file = render('google-antigravity', [hook('preToolUse'), hook('stop')]).files[0]
+  assert.equal(file.path, '/tmp/p/.agents/hooks.json')
+  const mine = { 'my-hook': { PreToolUse: [{ matcher: 'x', hooks: [] }] } }
+  const out = file.apply({ ...mine, PreToolUse: [{ matcher: '*', hooks: [], _hookFactory: true }] })
+  const handler = (e) => ({ type: 'command', command: `hf run --agent google-antigravity --event ${e}`, timeout: 30, _hookFactory: true })
+  assert.deepEqual(out, {
+    ...mine,
+    'hook-factory': {
+      PreToolUse: [{ matcher: '*', hooks: [handler('PreToolUse')], _hookFactory: true }],
+      Stop: [handler('Stop')],
+    },
+  })
+  assert.deepEqual(file.revert(out), mine)
+})
+
+test('kimi keeps a turn going with exit 2 + stderr, not a top-level decision', () => {
+  const native = (e, reason) => ({
+    code: 2,
+    stderr: reason,
+    stdout: {
+      decision: 'block',
+      reason,
+      hookSpecificOutput: { hookEventName: e, permissionDecision: 'deny', permissionDecisionReason: reason },
+    },
+  })
+  assert.deepEqual(emit('kimi-code', 'preToolUse'), native('PreToolUse', REASON))
+  assert.deepEqual(emit('kimi-code', 'stop'), native('Stop', REASON))
+  assert.deepEqual(emit('kimi-code', 'stop', { kind: 'continue', message: 'run tests' }), native('Stop', 'run tests'))
+  assert.ok(emit('kimi-code', 'stop', { kind: 'continue' }).stderr)
+})
+
+test('kimi hooks only ever target the user config, and project scope never writes it', () => {
+  const user = `${homedir()}/.kimi-code/config.toml`
+  assert.equal(registry.get('kimi-code').scopes.project, undefined)
+  assert.deepEqual(render('kimi-code', [hook('stop')], 'user').files.map((f) => f.path), [user])
+  const project = render('kimi-code', [hook('stop')])
+  assert.deepEqual(project.files, [])
+  assert.equal(project.snippets[0].path, user)
+  assert.match(project.snippets[0].content, /\[\[hooks\]\]\nevent = "Stop"/)
+})
+
+test('cursor denies with exit 0 and the documented snake_case fields for each event', () => {
+  const full = { permission: 'deny', user_message: REASON, agent_message: REASON }
+  assert.deepEqual(emit('cursor', 'preToolUse'), { code: 0, stdout: full })
+  assert.deepEqual(emit('cursor', 'preShell'), { code: 0, stdout: full })
+  assert.deepEqual(emit('cursor', 'preReadFile'), { code: 0, stdout: { permission: 'deny', user_message: REASON } })
+  assert.deepEqual(emit('cursor', 'subagentStart'), { code: 0, stdout: { permission: 'deny', user_message: REASON } })
+  assert.deepEqual(emit('cursor', 'userPromptSubmit'), { code: 0, stdout: { continue: false, user_message: REASON } })
+})
+
+test('auggie timeouts are milliseconds', () => {
+  const out = render('auggie', [hook('preToolUse', { timeoutMs: 5000 })]).files[0].apply({})
+  assert.equal(out.hooks.PreToolUse[0].hooks[0].timeout, 5000)
+})
+
+test('devin nests hooks in the user config.json but not in the project hooks.v1.json', () => {
+  const project = render('devin-cli', [hook('preToolUse')]).files[0]
+  assert.equal(project.path, '/tmp/p/.devin/hooks.v1.json')
+  assert.deepEqual(Object.keys(project.apply({})), ['PreToolUse'])
+
+  const user = render('devin-cli', [hook('preToolUse')], 'user').files[0]
+  assert.equal(user.path, `${homedir()}/.config/devin/config.json`)
+  const out = user.apply({ model: 'm' })
+  assert.deepEqual(Object.keys(out), ['model', 'hooks'])
+  assert.deepEqual(Object.keys(out.hooks), ['PreToolUse'])
+  assert.deepEqual(user.revert(out), { model: 'm' })
+})
+
+test('crush wires every mapped event, with a matcher only on tool events', () => {
+  const crush = registry.get('crush')
+  const out = render('crush', Object.keys(crush.events).map((e) => hook(e))).files[0].apply({})
+  assert.deepEqual(Object.keys(out.hooks).sort(), Object.values(crush.events).sort())
+  for (const [native, [entry]] of Object.entries(out.hooks)) {
+    assert.equal(entry.command, `hf run --agent crush --event ${native}`)
+    assert.equal('matcher' in entry, /ToolUse/.test(native), native)
+  }
+  assert.equal(crush.parse({}, 'TurnEnd').event, 'stop')
+  assert.deepEqual(crush.blocking, ['preToolUse'])
+  assert.deepEqual(emit('crush', 'preToolUse'), {
+    code: 2,
+    stderr: REASON,
+    stdout: { version: 1, decision: 'deny', reason: REASON },
+  })
+})
+
+test('gemini maps BeforeAgent to userPromptSubmit and can block it', () => {
+  const gemini = registry.get('gemini-cli')
+  assert.equal(gemini.events.userPromptSubmit, 'BeforeAgent')
+  assert.ok(gemini.blocking.includes('userPromptSubmit'))
+  const out = emit('gemini-cli', 'userPromptSubmit')
+  assert.deepEqual([out.code, out.stderr, out.stdout.decision, out.stdout.reason], [2, REASON, 'block', REASON])
 })

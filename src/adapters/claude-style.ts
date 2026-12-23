@@ -45,6 +45,8 @@ export interface ClaudeStyleSpec {
   rootFields?: Record<string, unknown>
   /** Events that ignore matchers, so we omit the key rather than emit a no-op. */
   noMatcherEvents?: string[]
+  /** Events whose handlers sit directly under the event key, with no `{ matcher, hooks }` group. */
+  flatEvents?: string[]
   format?: ConfigFormat
   /** Override how a decision becomes stdout/exit code. */
   emit?: (decision: Decision, ev: HookEvent) => EmitResult
@@ -155,7 +157,6 @@ function asObject(v: unknown): Record<string, unknown> | undefined {
 }
 
 export function claudeStyle(spec: ClaudeStyleSpec): Adapter {
-  const container = spec.container === undefined ? 'hooks' : spec.container
   const commandKey = spec.commandKey ?? 'command'
   const format = spec.format ?? 'json'
   const reverse = new Map<string, CanonicalEvent>()
@@ -178,6 +179,9 @@ export function claudeStyle(spec: ClaudeStyleSpec): Adapter {
       const scope = spec.scopes[ctx.scope] ?? spec.scopes.project ?? spec.scopes.user
       if (!scope) return { files: [], snippets: [], extras: [] }
       const path = expandPath(scope.file, ctx.projectDir)
+      const container = [scope.container, spec.container, 'hooks'].find((c) => c !== undefined) as string | null
+      // Older versions wrote some nested configs at the file root; sweep those up.
+      const clean = (existing: unknown) => (container ? revertEventMap(existing, null) : existing)
 
       // Group hooks by native event, then by tool matcher. Pushing the matcher
       // into native config means the agent skips spawning us entirely for calls
@@ -206,6 +210,10 @@ export function claudeStyle(spec: ClaudeStyleSpec): Adapter {
 
       const eventMap: Record<string, unknown[]> = {}
       for (const [native, groups] of Object.entries(byEvent)) {
+        if (spec.flatEvents?.includes(native)) {
+          eventMap[native] = dedupeEntries([...groups.values()].flat())
+          continue
+        }
         eventMap[native] = [...groups.entries()].map(([matcher, hooks]) =>
           tag({
             ...(matcher ? { matcher } : {}),
@@ -221,10 +229,10 @@ export function claudeStyle(spec: ClaudeStyleSpec): Adapter {
             path,
             format,
             apply: (existing) => {
-              const merged = mergeEventMap(existing, container, eventMap)
+              const merged = mergeEventMap(clean(existing), container, eventMap)
               return spec.rootFields ? { ...spec.rootFields, ...merged } : merged
             },
-            revert: (existing) => revertEventMap(existing, container),
+            revert: (existing) => revertEventMap(clean(existing), container),
           },
         ],
         snippets: [],

@@ -94,7 +94,12 @@ export async function cmdDoctor(args: Args): Promise<void> {
     }
 
     // The real check: is our managed block actually in the file right now?
-    let installed = a.writes.length === 0
+    const pastes = adapter.install === 'write' ? a.snippets : []
+    let installed = a.writes.length === 0 && pastes.length === 0
+    for (const s of pastes) {
+      if (existsSync(s.path) && (await readFile(s.path, 'utf8')).includes(`--agent ${a.agent}`)) installed = true
+      else issues.push(`${displayPath(s.path, config.projectDir)} needs a manual paste — run \`hook-factory sync\` to print the block`)
+    }
     for (const w of a.writes) {
       if (!existsSync(w.path)) {
         issues.push(`${displayPath(w.path, config.projectDir)} does not exist yet — run \`hook-factory sync\``)
