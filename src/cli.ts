@@ -148,9 +148,9 @@ async function main() {
     case 'studio':
       return cmdStudio(args)
     case 'watch':
+    case 'w':
       // It follows forever, so a closed pipe (`| head`) means we're done.
       process.stdout.on('error', () => process.exit(0))
-    case 'w':
       return cmdWatch(args)
     default:
       process.stderr.write(`${c.red('unknown command')} \`${cmd}\`\n\n${HELP}`)

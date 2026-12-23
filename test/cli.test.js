@@ -59,7 +59,7 @@ test('sync still writes when the reader of its output goes away', async () => {
 
 test('watch ends when its reader goes away', { timeout: 15_000 }, async () => {
   const dir = project(['claude-code'])
-  const child = spawn(process.execPath, [CLI, 'watch', '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [CLI, 'w', '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] })
   child.stdout.destroy()
   const closed = new Promise((resolve) => child.on('close', resolve))
   const feed = setInterval(() => {
