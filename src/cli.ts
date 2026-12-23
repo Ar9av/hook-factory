@@ -62,16 +62,26 @@ export interface Args {
   flags: Record<string, string | boolean>
 }
 
+/** Flags that never take a value, so `hf --json list` still sees `list`. */
+const BOOLEAN_FLAGS = new Set([
+  'agents', 'all', 'clear', 'debug', 'detected', 'dry-run', 'force', 'help', 'json',
+  'no-journal', 'no-open', 'once', 'plain', 'plugins', 'raw', 'verbose', 'version',
+])
+/** Flags whose value is free text and may itself start with a dash. */
+const TEXT_FLAGS = new Set(['command', 'content', 'prompt'])
+
 export function parseArgs(argv: string[]): Args {
   const _: string[] = []
   const flags: Record<string, string | boolean> = {}
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a.startsWith('--')) {
-      const [k, inline] = a.slice(2).split('=', 2)
+      const eq = a.indexOf('=')
+      const k = eq === -1 ? a.slice(2) : a.slice(2, eq)
+      const next = argv[i + 1]
       if (!k) continue
-      if (inline !== undefined) flags[k] = inline
-      else if (argv[i + 1] && !argv[i + 1]!.startsWith('-')) flags[k] = argv[++i]!
+      if (eq !== -1) flags[k] = a.slice(eq + 1)
+      else if (!BOOLEAN_FLAGS.has(k) && next !== undefined && (TEXT_FLAGS.has(k) || !next.startsWith('-'))) flags[k] = argv[++i]!
       else flags[k] = true
     } else if (a.startsWith('-') && a.length > 1) {
       const k = a.slice(1)
@@ -82,6 +92,12 @@ export function parseArgs(argv: string[]): Args {
   }
   return { _, flags }
 }
+
+// `hf sync | head` closes stdout early. Drop the output rather than dying before
+// the config is written, and leave the exit code alone: for `run` it is the verdict.
+process.stdout.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code !== 'EPIPE') throw e
+})
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))

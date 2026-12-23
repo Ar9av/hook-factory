@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { BUILTIN_ADAPTERS, buildRegistry, resolveAgentId } from '../dist/adapters/index.js'
-import { CANONICAL_EVENTS, BLOCKABLE_EVENTS } from '../dist/index.js'
+import { CANONICAL_EVENTS, BLOCKABLE_EVENTS, match } from '../dist/index.js'
 
 const registry = buildRegistry()
 
@@ -221,4 +221,44 @@ test('gemini maps BeforeAgent to userPromptSubmit and can block it', () => {
   assert.ok(gemini.blocking.includes('userPromptSubmit'))
   const out = emit('gemini-cli', 'userPromptSubmit')
   assert.deepEqual([out.code, out.stderr, out.stdout.decision, out.stdout.reason], [2, REASON, 'block', REASON])
+})
+
+test('copilot reads camelCase toolArgs, as an object or a JSON string', () => {
+  const copilot = registry.get('github-copilot')
+  for (const toolArgs of [{ command: 'ls' }, '{"command":"ls"}']) {
+    const ev = copilot.parse({ toolName: 'bash', toolArgs, cwd: '/x' }, 'preToolUse')
+    assert.deepEqual([ev.toolName, ev.command], ['bash', 'ls'])
+  }
+  assert.equal(copilot.parse({ toolName: 'bash', toolArgs: '{oops' }, 'preToolUse').command, undefined)
+})
+
+test('copilot project hooks sit under `hooks` with a version, and old root entries go', () => {
+  const file = render('github-copilot', [hook('preToolUse')]).files[0]
+  const out = file.apply({ preToolUse: [{ hooks: [], _hookFactory: true }] })
+  assert.deepEqual(Object.keys(out).sort(), ['hooks', 'version'])
+  assert.equal(out.version, 1)
+  assert.deepEqual(Object.keys(out.hooks), ['preToolUse'])
+})
+
+test('match.shell / edit / read recognise each agent’s own tool names', () => {
+  const kinds = {
+    shell: ['Bash', 'shell', 'terminal', 'run_shell_command', 'execute_bash', 'launch-process', 'run_command', 'Execute', 'exec', 'exec_command', 'powershell', 'run_in_terminal'],
+    edit: ['Write', 'Edit', 'MultiEdit', 'apply_patch', 'write_file', 'edit_file', 'replace', 'fs_write', 'save-file', 'create_file', 'write_to_file', 'replace_file_content'],
+    read: ['Read', 'read_file', 'fs_read', 'view', 'view_file'],
+  }
+  for (const [kind, names] of Object.entries(kinds)) {
+    for (const toolName of names) {
+      for (const k of Object.keys(kinds)) {
+        assert.equal(match[k]()({ event: 'preToolUse', toolName, raw: {} }), k === kind, `match.${k}() on ${toolName}`)
+      }
+    }
+  }
+})
+
+test('path rules see every file named inside a Codex apply_patch', () => {
+  const command = '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: migrations/1.sql\n+z\n*** End Patch'
+  const ev = registry.get('codex').parse({ tool_name: 'apply_patch', tool_input: { command } }, 'PreToolUse')
+  assert.equal(match.edit('migrations/**')(ev), true)
+  assert.equal(match.path('src/*.ts')(ev), true)
+  assert.equal(match.edit('infra/**')(ev), false)
 })

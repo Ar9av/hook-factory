@@ -103,7 +103,7 @@ export async function cmdInit(args: Args): Promise<void> {
     process.stdout.write(`\n${c.bold('Next')}\n`)
     process.stdout.write(`  ${c.dim('$')} npx hook-factory sync --dry-run   ${c.gray('# see exactly what it would write')}\n`)
     process.stdout.write(`  ${c.dim('$')} npx hook-factory sync\n`)
-    process.stdout.write(`  ${c.dim('$')} npx hook-factory ui               ${c.gray('# or do it all interactively')}\n\n`)
+    process.stdout.write(`  ${c.dim('$')} npx hook-factory studio           ${c.gray('# or build hooks by drag and drop')}\n\n`)
   }
 }
 

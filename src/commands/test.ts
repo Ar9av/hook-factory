@@ -33,6 +33,12 @@ export async function cmdTest(args: Args): Promise<void> {
   if (args.flags.file) input.file_path = String(args.flags.file)
   if (args.flags.content) input.content = String(args.flags.content)
   if (args.flags.prompt) raw.prompt = String(args.flags.prompt)
+  // Antigravity nests the call and renames the arguments; without this it reports
+  // "no opinion" for rules that do fire.
+  raw.toolCall = {
+    name: raw.tool_name,
+    args: { ...input, Cwd: config.projectDir, CommandLine: input.command, TargetFile: input.file_path },
+  }
 
   const agentFilter = args.flags.agent ? resolveAgentId(String(args.flags.agent)) : undefined
   const targets = config.agents.map(resolveAgentId).filter((a) => !agentFilter || a === agentFilter)

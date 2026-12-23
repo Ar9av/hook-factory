@@ -19,6 +19,10 @@ export const SHELL_TOOLS = [
   'exec',
   'run_terminal_cmd',
   'str_replace_editor_bash',
+  'execute',
+  'exec_command',
+  'powershell',
+  'run_in_terminal',
 ]
 
 export const EDIT_TOOLS = [
@@ -35,13 +39,28 @@ export const EDIT_TOOLS = [
   'fs_write',
   'save-file',
   'str-replace-editor',
+  'create_file',
+  'insert_edit_into_file',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'NotebookEdit',
 ]
 
-export const READ_TOOLS = ['read', 'read_file', 'readfile', 'view', 'fs_read', 'cat']
+export const READ_TOOLS = ['read', 'read_file', 'readfile', 'read_many_files', 'view', 'view_file', 'fs_read', 'cat', 'NotebookRead']
 
 function norm(s: string | undefined): string {
   return (s ?? '').toLowerCase().replace(/[-_\s]/g, '')
 }
+
+/** Both sides go through `norm`: comparing it to a raw `write_file` never matches. */
+function isOneOf(tools: string[]): (name: string | undefined) => boolean {
+  const names = new Set(tools.map(norm))
+  return (name) => names.has(norm(name))
+}
+const isShellTool = isOneOf(SHELL_TOOLS)
+const isEditTool = isOneOf(EDIT_TOOLS)
+const isReadTool = isOneOf(READ_TOOLS)
 
 function testPattern(value: string | undefined, pattern: string | RegExp): boolean {
   if (value === undefined) return false
@@ -64,11 +83,23 @@ export function commandOf(ev: HookEvent): string | undefined {
 export function pathOf(ev: HookEvent): string | undefined {
   if (ev.filePath) return ev.filePath
   const i = ev.toolInput ?? {}
-  for (const k of ['file_path', 'filePath', 'path', 'target_file', 'TargetFile', 'file', 'absolute_path']) {
+  for (const k of ['file_path', 'filePath', 'path', 'target_file', 'TargetFile', 'AbsolutePath', 'file', 'absolute_path']) {
     const v = i[k]
     if (typeof v === 'string') return v
   }
   return undefined
+}
+
+/**
+ * Every file a call touches. Codex's `apply_patch` has no path argument: the
+ * files are named inside the patch, and one patch can edit several.
+ */
+export function pathsOf(ev: HookEvent): string[] {
+  const p = pathOf(ev)
+  if (p !== undefined) return [p]
+  if (norm(ev.toolName) !== 'applypatch') return []
+  const patch = [commandOf(ev), contentOf(ev), ev.toolInput?.input].filter((s) => typeof s === 'string').join('\n')
+  return [...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((m) => m[1]!.trim())
 }
 
 /**
@@ -78,7 +109,7 @@ export function pathOf(ev: HookEvent): string | undefined {
 export function contentOf(ev: HookEvent): string | undefined {
   const i = ev.toolInput ?? {}
   const parts: string[] = []
-  for (const k of ['content', 'new_string', 'newString', 'new_str', 'text', 'patch', 'code_edit']) {
+  for (const k of ['content', 'new_string', 'newString', 'new_str', 'text', 'patch', 'code_edit', 'file_text', 'CodeContent', 'ReplacementContent']) {
     const v = i[k]
     if (typeof v === 'string') parts.push(v)
   }
@@ -134,8 +165,7 @@ export const match = {
       const isShell =
         ev.event === 'preShell' ||
         ev.event === 'postShell' ||
-        SHELL_TOOLS.includes(norm(ev.toolName)) ||
-        SHELL_TOOLS.some((t) => norm(t) === norm(ev.toolName))
+        isShellTool(ev.toolName)
       if (!isShell) return false
       if (!pattern) return true
       const cmd = commandOf(ev)
@@ -152,18 +182,17 @@ export const match = {
   /** Any file-writing tool, optionally restricted to paths matching a glob. */
   edit(glob?: string): Matcher {
     return (ev) => {
-      const isEdit = ev.event === 'postFileEdit' || EDIT_TOOLS.includes(norm(ev.toolName))
+      const isEdit = ev.event === 'postFileEdit' || isEditTool(ev.toolName)
       if (!isEdit) return false
       if (!glob) return true
-      const p = pathOf(ev)
-      return p !== undefined && globToRegExp(glob).test(p)
+      return pathsOf(ev).some((p) => globToRegExp(glob).test(p))
     }
   },
 
   /** Any file-reading tool, optionally restricted by glob. */
   read(glob?: string): Matcher {
     return (ev) => {
-      const isRead = ev.event === 'preReadFile' || READ_TOOLS.includes(norm(ev.toolName))
+      const isRead = ev.event === 'preReadFile' || isReadTool(ev.toolName)
       if (!isRead) return false
       if (!glob) return true
       const p = pathOf(ev)
@@ -174,10 +203,7 @@ export const match = {
   /** Match on the file path regardless of which tool touched it. */
   path(...globs: string[]): Matcher {
     const res = globs.map(globToRegExp)
-    return (ev) => {
-      const p = pathOf(ev)
-      return p !== undefined && res.some((r) => r.test(p))
-    }
+    return (ev) => pathsOf(ev).some((p) => res.some((r) => r.test(p)))
   },
 
   /** Match on the user's prompt text. */

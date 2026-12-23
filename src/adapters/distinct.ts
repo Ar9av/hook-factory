@@ -418,14 +418,15 @@ export const githubCopilot: Adapter = {
     }
     const userScope = ctx.scope === 'user'
     const file = userScope ? '~/.copilot/settings.json' : '.github/hooks/hook-factory.json'
-    const container = userScope ? 'hooks' : null
+    // The repo file needs `version` and `hooks`; older versions wrote events at its root.
+    const root = userScope ? {} : { version: 1 }
     return {
       files: [
         {
           path: expandPath(file, ctx.projectDir),
           format: 'json',
-          apply: (existing) => mergeEventMap(existing, container, eventMap),
-          revert: (existing) => revertEventMap(existing, container),
+          apply: (existing) => ({ ...root, ...mergeEventMap(revertEventMap(existing, null), 'hooks', eventMap) }),
+          revert: (existing) => revertEventMap(revertEventMap(existing, null), 'hooks'),
         },
       ],
       snippets: [],
@@ -435,7 +436,15 @@ export const githubCopilot: Adapter = {
   parse(raw, nativeEvent) {
     const canonical = (Object.entries(COPILOT_EVENTS).find(([, v]) => v === nativeEvent)?.[0] as CanonicalEvent) ?? 'preToolUse'
     // Copilot's camelCase events use camelCase field names too.
-    const merged = { ...raw, tool_name: raw.tool_name ?? raw.toolName, tool_input: raw.tool_input ?? raw.toolInput }
+    let input = raw.tool_input ?? raw.toolArgs ?? raw.toolInput
+    if (typeof input === 'string') {
+      try {
+        input = JSON.parse(input)
+      } catch {
+        // Not JSON: leave it, and claudeStyleParse drops a non-object.
+      }
+    }
+    const merged = { ...raw, tool_name: raw.tool_name ?? raw.toolName, tool_input: input }
     return claudeStyleParse(merged, nativeEvent, 'github-copilot', canonical)
   },
   emit: claudeStyleEmit,
