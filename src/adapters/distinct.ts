@@ -1,7 +1,7 @@
 import type { Adapter, CanonicalEvent, HookEvent, RenderContext, RenderResult } from '../core/types.js'
 import { expandPath, serialize } from '../core/fs.js'
 import { mergeEventMap, mergeManagedArray, revertEventMap, revertManagedArray, tag } from '../core/merge.js'
-import { claudeStyleEmit, claudeStyleParse } from './claude-style.js'
+import { claudeStyleEmit, claudeStyleParse, regexMatcher } from './claude-style.js'
 
 /**
  * Agents whose hook config is its own shape, not a Claude Code dialect.
@@ -27,6 +27,8 @@ const CURSOR_EVENTS: Partial<Record<CanonicalEvent, string>> = {
   preCompact: 'preCompact',
   stop: 'stop',
 }
+const CURSOR_CONTEXT_EVENTS: CanonicalEvent[] = ['sessionStart', 'postToolUse', 'postToolUseFailure']
+const CURSOR_FOLLOWUP_EVENTS: CanonicalEvent[] = ['stop', 'subagentStop']
 
 export const cursor: Adapter = {
   id: 'cursor',
@@ -79,9 +81,19 @@ export const cursor: Adapter = {
   },
   emit(decision, ev) {
     if (!decision) return { code: 0 }
+    // A schema mismatch on a permission hook blocks the call, so only write
+    // stdout on events that document the field. Elsewhere the text goes to stderr.
     if (decision.kind === 'continue') {
-      return { code: 0, stdout: JSON.stringify({ followup_message: decision.message }) }
+      return CURSOR_FOLLOWUP_EVENTS.includes(ev.event)
+        ? { code: 0, stdout: JSON.stringify({ followup_message: decision.message }) }
+        : { code: 0, stderr: decision.message }
     }
+    if (decision.kind === 'context') {
+      return CURSOR_CONTEXT_EVENTS.includes(ev.event)
+        ? { code: 0, stdout: JSON.stringify({ additional_context: decision.text }) }
+        : { code: 0, stderr: decision.text }
+    }
+    if (decision.kind === 'warn') return { code: 0, stderr: decision.message }
     if (decision.kind === 'deny') {
       // Exit 0: exit 2 also blocks, but Cursor then discards this JSON. Permission
       // hooks validate their schema, so send only the fields each event documents.
@@ -95,8 +107,7 @@ export const cursor: Adapter = {
       return { code: 0, stdout: JSON.stringify(body) }
     }
     if (decision.kind === 'ask') return { code: 0, stdout: JSON.stringify({ permission: 'ask' }) }
-    if (decision.kind === 'allow') return { code: 0, stdout: JSON.stringify({ permission: 'allow' }) }
-    return claudeStyleEmit(decision, ev)
+    return { code: 0, stdout: JSON.stringify({ permission: 'allow' }) }
   },
 }
 
@@ -141,7 +152,7 @@ export const crush: Adapter = {
     for (const hook of ctx.hooks) {
       const native = CRUSH_EVENTS[hook.event]
       if (!native) continue
-      const matcher = CRUSH_TOOL_EVENTS.includes(native) ? hook.toolMatcher ?? '.*' : undefined
+      const matcher = CRUSH_TOOL_EVENTS.includes(native) ? regexMatcher(hook.toolMatcher) ?? '.*' : undefined
       byEvent[native] ??= new Map()
       byEvent[native]!.set(
         matcher ?? '',
@@ -177,7 +188,8 @@ export const crush: Adapter = {
       case 'deny':
         return { code: 2, stderr: decision.reason, stdout: JSON.stringify({ version: 1, decision: 'deny', reason: decision.reason }) }
       case 'context':
-        return { code: 0, stdout: JSON.stringify({ version: 1, decision: 'allow', context: decision.text }) }
+        // No `decision`: "allow" is affirmative and would skip the permission prompt.
+        return { code: 0, stdout: JSON.stringify({ version: 1, context: decision.text }) }
       case 'warn':
         return { code: 0, stderr: decision.message }
       case 'allow':
@@ -229,8 +241,9 @@ export const goose: Adapter = {
       const native = GOOSE_EVENTS[hook.event]
       if (!native) continue
       eventMap[native] ??= []
+      const matcher = regexMatcher(hook.toolMatcher) // goose silently skips a rule whose matcher is `*`
       const entry = tag({
-        matcher: hook.toolMatcher ?? '*',
+        ...(matcher ? { matcher } : {}),
         hooks: [{ type: 'command', command: `${ctx.runner} run --agent goose --event ${native}` }],
       })
       if (!eventMap[native]!.some((e) => JSON.stringify(e) === JSON.stringify(entry))) eventMap[native]!.push(entry)
@@ -404,8 +417,9 @@ export const githubCopilot: Adapter = {
       const native = COPILOT_EVENTS[hook.event]
       if (!native) continue
       eventMap[native] ??= []
+      const matcher = regexMatcher(hook.toolMatcher) // compiled as `^(?:PATTERN)$`, so `*` is invalid
       const entry = tag({
-        matcher: hook.toolMatcher ?? '*',
+        ...(matcher ? { matcher } : {}),
         hooks: [
           {
             type: 'command',
@@ -447,7 +461,22 @@ export const githubCopilot: Adapter = {
     const merged = { ...raw, tool_name: raw.tool_name ?? raw.toolName, tool_input: input }
     return claudeStyleParse(merged, nativeEvent, 'github-copilot', canonical)
   },
-  emit: claudeStyleEmit,
+  emit(decision, ev) {
+    if (decision?.kind !== 'deny') return claudeStyleEmit(decision, ev)
+    // Exit 2 also denies, but only exit 0 has its JSON, and so the reason, read.
+    const { reason } = decision
+    switch (ev.event) {
+      case 'preToolUse':
+        return { code: 0, stdout: JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: reason }) }
+      case 'permissionRequest':
+        return { code: 0, stdout: JSON.stringify({ behavior: 'deny', message: reason }) }
+      case 'stop':
+      case 'subagentStop':
+        return { code: 0, stdout: JSON.stringify({ decision: 'block', reason }) }
+      default:
+        return claudeStyleEmit(decision, ev)
+    }
+  },
 }
 
 // --- OpenClaw --------------------------------------------------------------

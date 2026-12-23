@@ -136,17 +136,21 @@ export const auggie: Adapter = claudeStyle({
   events: {
     sessionStart: 'SessionStart',
     sessionEnd: 'SessionEnd',
+    userPromptSubmit: 'PromptSubmit',
     preToolUse: 'PreToolUse',
     postToolUse: 'PostToolUse',
+    notification: 'Notification',
     stop: 'Stop',
   },
-  blocking: ['preToolUse', 'stop'],
+  // Every other event but PostToolUse runs in the background, Stop included.
+  blocking: ['preToolUse'],
   scopes: {
     project: { file: '.augment/settings.json', format: 'json' },
     user: { file: '~/.augment/settings.json', format: 'json' },
   },
   timeout: { key: 'timeout', unit: 'ms' },
-  noMatcherEvents: ['SessionStart', 'SessionEnd', 'Stop'],
+  regexMatcher: true,
+  noMatcherEvents: ['SessionStart', 'SessionEnd', 'PromptSubmit', 'Notification', 'Stop'],
 })
 
 export const factoryDroid: Adapter = claudeStyle({
@@ -196,6 +200,7 @@ export const devinCli: Adapter = claudeStyle({
   },
   container: null,
   timeout: { key: 'timeout', unit: 's' },
+  regexMatcher: true,
   noMatcherEvents: ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'Stop', 'PostCompaction'],
 })
 

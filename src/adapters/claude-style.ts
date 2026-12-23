@@ -43,6 +43,8 @@ export interface ClaudeStyleSpec {
   extraGroupFields?: Record<string, unknown>
   /** Emitted at the file root, e.g. Cursor's `version: 1`. */
   rootFields?: Record<string, unknown>
+  /** The matcher is a strict regex, where `*` is invalid: omit it to match every tool. */
+  regexMatcher?: boolean
   /** Events that ignore matchers, so we omit the key rather than emit a no-op. */
   noMatcherEvents?: string[]
   /** Events whose handlers sit directly under the event key, with no `{ matcher, hooks }` group. */
@@ -52,6 +54,11 @@ export interface ClaudeStyleSpec {
   emit?: (decision: Decision, ev: HookEvent) => EmitResult
   /** Override payload normalization. */
   parse?: (raw: Record<string, unknown>, nativeEvent: string, id: string) => HookEvent
+}
+
+/** `*` means "every tool" to us, but it is not a valid regex. For agents where omitting the matcher matches all. */
+export function regexMatcher(toolMatcher: string | undefined): string | undefined {
+  return toolMatcher === '*' ? undefined : toolMatcher
 }
 
 /** The exit-code contract nearly everyone in this family implements. */
@@ -191,7 +198,8 @@ export function claudeStyle(spec: ClaudeStyleSpec): Adapter {
         const native = spec.events[hook.event]
         if (!native) continue
         const useMatcher = !spec.noMatcherEvents?.includes(native)
-        const matcher = useMatcher ? hook.toolMatcher ?? '*' : ''
+        const matchAll = spec.regexMatcher ? '' : '*'
+        const matcher = useMatcher ? regexMatcher(hook.toolMatcher) ?? matchAll : ''
         byEvent[native] ??= new Map()
         const groups = byEvent[native]!
         const entry: Record<string, unknown> = {

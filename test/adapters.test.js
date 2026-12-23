@@ -262,3 +262,67 @@ test('path rules see every file named inside a Codex apply_patch', () => {
   assert.equal(match.path('src/*.ts')(ev), true)
   assert.equal(match.edit('infra/**')(ev), false)
 })
+
+test('crush context carries no decision, since "allow" would skip the permission prompt', () => {
+  const out = emit('crush', 'preToolUse', { kind: 'context', text: 'note' })
+  assert.deepEqual(out, { code: 0, stdout: { version: 1, context: 'note' } })
+})
+
+test('auggie blocks only on PreToolUse and wires its background events without a matcher', () => {
+  const auggie = registry.get('auggie')
+  assert.deepEqual(auggie.blocking, ['preToolUse'])
+  const out = render('auggie', [hook('userPromptSubmit'), hook('notification')]).files[0].apply({})
+  const group = (e) => [
+    {
+      hooks: [{ type: 'command', command: `hf run --agent auggie --event ${e}`, timeout: 30000, _hookFactory: true }],
+      _hookFactory: true,
+    },
+  ]
+  assert.deepEqual(out, { hooks: { PromptSubmit: group('PromptSubmit'), Notification: group('Notification') } })
+  const ev = auggie.parse({ user_prompt: 'hi' }, 'PromptSubmit')
+  assert.deepEqual([ev.event, ev.prompt], ['userPromptSubmit', 'hi'])
+})
+
+test('cursor writes stdout only where the event documents the field', () => {
+  const cursor = registry.get('cursor')
+  const quiet = { code: 0, stderr: 'note', stdout: undefined }
+  for (const event of Object.keys(cursor.events)) {
+    const context = ['sessionStart', 'postToolUse', 'postToolUseFailure'].includes(event)
+    const followup = ['stop', 'subagentStop'].includes(event)
+    assert.deepEqual(emit('cursor', event, { kind: 'warn', message: 'note' }), quiet, event)
+    assert.deepEqual(
+      emit('cursor', event, { kind: 'context', text: 'note' }),
+      context ? { code: 0, stdout: { additional_context: 'note' } } : quiet,
+      event,
+    )
+    assert.deepEqual(
+      emit('cursor', event, { kind: 'continue', message: 'note' }),
+      followup ? { code: 0, stdout: { followup_message: 'note' } } : quiet,
+      event,
+    )
+  }
+})
+
+test('agents with regex matchers never get a bare `*`', () => {
+  const matcher = (id, toolMatcher) => {
+    const map = render(id, [hook('preToolUse', { toolMatcher })]).files[0].apply({})
+    const [group] = (map.hooks ?? map)[registry.get(id).events.preToolUse]
+    return 'matcher' in group ? group.matcher : 'omitted'
+  }
+  for (const id of ['auggie', 'devin-cli', 'goose', 'github-copilot']) {
+    assert.deepEqual([undefined, '*', 'bash'].map((m) => matcher(id, m)), ['omitted', 'omitted', 'bash'], id)
+  }
+  assert.deepEqual([undefined, '*', 'bash'].map((m) => matcher('crush', m)), ['.*', '.*', 'bash'])
+  assert.deepEqual([undefined, '*', 'Bash'].map((m) => matcher('claude-code', m)), ['*', '*', 'Bash'])
+})
+
+test('copilot denies with exit 0 and the flat JSON each event documents', () => {
+  const stop = { code: 0, stdout: { decision: 'block', reason: REASON } }
+  assert.deepEqual(emit('github-copilot', 'preToolUse'), {
+    code: 0,
+    stdout: { permissionDecision: 'deny', permissionDecisionReason: REASON },
+  })
+  assert.deepEqual(emit('github-copilot', 'permissionRequest'), { code: 0, stdout: { behavior: 'deny', message: REASON } })
+  assert.deepEqual(emit('github-copilot', 'stop'), stop)
+  assert.deepEqual(emit('github-copilot', 'subagentStop'), stop)
+})
