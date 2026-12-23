@@ -1,6 +1,7 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { loadRules } from './rules.js'
 import type { HookFactoryConfig, ResolvedConfig } from './types.js'
 
 export const CONFIG_NAMES = [
@@ -44,7 +45,9 @@ export async function loadConfig(path?: string): Promise<ResolvedConfig> {
 
   let mod: { default?: HookFactoryConfig }
   try {
-    mod = (await import(pathToFileURL(configPath).href)) as { default?: HookFactoryConfig }
+    // Keyed on mtime so `hf studio`, which outlives edits, never sees a cached copy.
+    const url = `${pathToFileURL(configPath).href}?v=${statSync(configPath).mtimeMs}`
+    mod = (await import(url)) as { default?: HookFactoryConfig }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     // Two different failures produce confusing messages here, and both have a
@@ -71,11 +74,15 @@ export async function loadConfig(path?: string): Promise<ResolvedConfig> {
     throw new Error(`${configPath} must \`export default defineHooks({ ... })\``)
   }
 
+  const projectDir = dirname(resolve(configPath))
+  const { hooks: fromRules, problems } = await loadRules(projectDir, config.plugins)
+  for (const p of problems) process.stderr.write(`[hook-factory] ${p}\n`)
+
   return {
     ...config,
-    hooks: config.hooks,
+    hooks: [...config.hooks, ...fromRules],
     scope: config.scope ?? 'project',
-    projectDir: dirname(configPath),
+    projectDir,
     configPath,
   }
 }

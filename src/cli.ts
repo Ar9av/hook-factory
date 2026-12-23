@@ -8,6 +8,7 @@ import { cmdAdd, cmdRemovePlugin } from './commands/add.js'
 import { cmdAgent } from './commands/agent.js'
 import { cmdTest } from './commands/test.js'
 import { cmdWatch } from './commands/watch.js'
+import { cmdStudio } from './commands/studio.js'
 import { c } from './core/ui.js'
 
 const HELP = `${c.bold('hook-factory')} — one hook config, every coding agent
@@ -32,6 +33,7 @@ ${c.bold('Hooks')}
   remove <plugin>       Take one back out
   list                  Show hooks, plugins, agents, and the capability matrix
   test <event>          Fire a synthetic event through your hooks, changing nothing
+  studio                Build hooks by drag and drop, in your browser
   watch                 Live monitor: see every hook fire, and what it decided
 
 ${c.bold('Runtime')}
@@ -143,6 +145,8 @@ async function main() {
       return cmdRemovePlugin(args)
     case 'test':
       return cmdTest(args)
+    case 'studio':
+      return cmdStudio(args)
     case 'watch':
     case 'w':
       return cmdWatch(args)

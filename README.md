@@ -116,6 +116,16 @@ npx hook-factory doctor    # confirms it's actually wired up
 
 ---
 
+## Building hooks by drag and drop
+
+```bash
+npx hook-factory studio
+```
+
+Opens a local page where every rule is a conveyor line: drag a **when**, an **if** and a **then** onto it, or start from a ready-made line. Each line tells you which of your agents can't enforce it. Send a pretend tool call through to see what would block it, then ship to your agents after reviewing the diff. Blocks can also be added by click or keyboard.
+
+Lines are saved to `hooks.rules.json` next to your config, so commit it. Your `hooks.config` is left alone, apart from its `agents` list when you switch agents on or off. The page only listens on `127.0.0.1`, and lines can't contain shell commands: write those in `hooks.config`.
+
 ## Managing agents
 
 ```console
@@ -349,6 +359,7 @@ Adapters carry the sharp edges as notes, surfaced by `agent info`, `sync`, and `
 init [agents...]      Create hooks.config, detecting agents you already use
 sync [--dry-run]      Compile hooks into every agent's native config
 unsync                Remove every hook-factory block
+studio                Build hooks by drag and drop, in your browser
 
 agent list            Every supported agent, and which ones you've enabled
 agent add <id...>     Enable an agent  (--detected for all found locally)

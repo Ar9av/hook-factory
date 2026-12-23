@@ -251,7 +251,7 @@ async function agentInfo(args: Args): Promise<void> {
  * We rewrite the `agents: [...]` array in place rather than regenerating the
  * config, so comments, formatting, and everything else the user wrote survive.
  */
-async function readAgents(args: Args): Promise<{ path: string; src: string; current: string[] }> {
+export async function readAgents(args: Args): Promise<{ path: string; src: string; current: string[] }> {
   const path = (args.flags.config as string) ?? findConfig()
   if (!path) throw new Error('no hooks.config found — run `hook-factory init` first')
   const src = await readFile(path, 'utf8')
@@ -261,7 +261,7 @@ async function readAgents(args: Args): Promise<{ path: string; src: string; curr
   return { path, src, current }
 }
 
-function replaceAgents(src: string, agents: string[]): string {
+export function replaceAgents(src: string, agents: string[]): string {
   const body = agents.length ? agents.map((a) => `\n    '${a}',`).join('') + '\n  ' : ''
   return src.replace(/agents\s*:\s*\[[\s\S]*?\]/, `agents: [${body}]`)
 }

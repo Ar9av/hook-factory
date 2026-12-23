@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-token" content="__TOKEN__">
+<title>hook-factory studio</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --floor: #cdd6d3; --floor-2: #c0cbc7; --panel: #e6ebe8; --card: #f7f9f8;
+  --ink: #17211f; --ink-2: #46544f; --line: #9fada8;
+  --yellow: #f5b90a; --yellow-d: #a97c00; --on-yellow: #241a00;
+  --teal: #1b6670; --teal-d: #0e4148;
+  --red: #c42f1c; --red-d: #7f1a0d;
+  --orange: #b3560a; --orange-d: #733602;
+  --blue: #285cae; --blue-d: #173a75;
+  --green: #28743c; --green-d: #154a23;
+  --slate: #4e5d63; --slate-d: #2f3a3e;
+  --belt: #2b3335; --belt-2: #3d484a;
+  --sign: "Avenir Next Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --body: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --floor: #1d2627; --floor-2: #243031; --panel: #151c1d; --card: #2a3637;
+    --ink: #e9efec; --ink-2: #a7b6b1; --line: #465557;
+    --belt: #0c1011; --belt-2: #1d2526;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: grid; grid-template: auto minmax(0, 1fr) auto / 226px minmax(0, 1fr) 200px;
+  grid-template-areas: "top top top" "bin floor dock" "bench bench bench";
+  background: var(--floor); color: var(--ink); font: 14px/1.4 var(--body);
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+h2 { font: 700 17px/1.1 var(--sign); }
+.muted { color: var(--ink-2); font-size: 13px; }
+
+/* top */
+header { grid-area: top; display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--yellow); color: var(--on-yellow); }
+header h1 { font: 800 24px/1 var(--sign); white-space: nowrap; }
+header .path { flex: 1; min-width: 0; font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stripe { grid-area: top; align-self: end; height: 6px; margin-bottom: -6px; z-index: 2; background: repeating-linear-gradient(-45deg, var(--yellow) 0 12px, #1b1b18 12px 24px); }
+.btn { border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 600; background: var(--card); color: var(--ink); box-shadow: 0 3px 0 var(--line); white-space: nowrap; }
+.btn:active:not(:disabled) { transform: translateY(3px); box-shadow: none; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.go { background: #1b1b18; color: #fff; box-shadow: 0 3px 0 #000; }
+dialog .btn.go, .bench .btn.go { background: var(--yellow); color: var(--on-yellow); box-shadow: 0 3px 0 var(--yellow-d); }
+header .btn { box-shadow: 0 3px 0 var(--yellow-d); }
+
+/* side panels */
+.bin, .dock { background: var(--panel); overflow-y: auto; padding: 20px 14px 24px; }
+.bin { grid-area: bin; } .dock { grid-area: dock; }
+.shelf { margin-bottom: 22px; }
+.shelf h2 { margin-bottom: 8px; }
+.parts { display: grid; gap: 8px; }
+.part, .machine { --c: var(--slate); --d: var(--slate-d); --t: #fff; }
+.part {
+  display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 7px 11px;
+  background: var(--c); color: var(--t); box-shadow: 0 4px 0 var(--d); font-weight: 600;
+  touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+  transition: transform .12s;
+}
+.part:hover { transform: translateY(-2px); }
+.part small { display: block; font-weight: 400; font-size: 12px; }
+.k-on { --c: var(--yellow); --d: var(--yellow-d); --t: var(--on-yellow); }
+.k-if { --c: var(--teal); --d: var(--teal-d); }
+.a-deny { --c: var(--red); --d: var(--red-d); }
+.a-ask, .a-warn { --c: var(--orange); --d: var(--orange-d); }
+.a-inject, .a-keepGoing { --c: var(--blue); --d: var(--blue-d); }
+.a-allow { --c: var(--green); --d: var(--green-d); }
+.k-line { --c: var(--card); --d: var(--line); --t: var(--ink); }
+details > summary { cursor: pointer; margin: 10px 0 8px; font-size: 13px; }
+
+/* floor */
+main {
+  grid-area: floor; overflow: auto; padding: 24px 22px 60px;
+  background-color: var(--floor);
+  background-image: linear-gradient(var(--floor-2) 1px, transparent 1px), linear-gradient(90deg, var(--floor-2) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+.rack { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; min-height: 52px; padding: 10px 12px; margin-bottom: 22px; border: 2px dashed var(--line); border-radius: 8px; }
+.guard { display: flex; align-items: center; gap: 8px; background: var(--slate); color: #fff; border-radius: 6px; padding: 5px 5px 5px 11px; min-height: 36px; box-shadow: 0 4px 0 var(--slate-d); font-weight: 600; }
+.guard[data-state="blocked"] { background: var(--red); box-shadow: 0 4px 0 var(--red-d); }
+.guard[data-state="would-run"] { background: var(--blue); box-shadow: 0 4px 0 var(--blue-d); }
+.guard small { font-weight: 400; padding-right: 7px; }
+.x { border: 0; background: none; color: inherit; width: 26px; height: 26px; border-radius: 5px; font-size: 17px; line-height: 1; padding: 0; }
+.x:hover { background: rgba(128,128,128,.35); }
+
+.line { margin-bottom: 26px; padding: 12px 14px 12px; border-radius: 10px; background: color-mix(in srgb, var(--panel) 72%, transparent); }
+.line.sel { box-shadow: 0 0 0 3px var(--yellow); }
+.line.off .track { opacity: .45; }
+.line-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.line-head input[type=text] { flex: 1; min-width: 60px; border: 0; background: none; font: 700 19px var(--sign); padding: 2px 4px; border-radius: 4px; }
+.line-head input[type=text]:hover { background: var(--card); }
+.track { position: relative; display: flex; align-items: flex-end; gap: 14px; padding: 0 22px 40px; overflow-x: auto; }
+.belt { position: absolute; left: 0; bottom: 0; height: 30px; min-width: 100%; width: var(--w, 100%); border-radius: 15px; border: 3px solid var(--belt); background: repeating-linear-gradient(115deg, var(--belt) 0 16px, var(--belt-2) 16px 32px); }
+.running .belt { animation: roll .5s linear infinite; }
+@keyframes roll { to { background-position: 35.3px 0; } }
+
+.machine {
+  position: relative; flex: 0 0 auto; width: 192px; min-height: 104px; padding: 8px 10px 14px;
+  border-radius: 8px 8px 2px 2px; background: var(--c); color: var(--t); box-shadow: 0 7px 0 var(--d);
+}
+.machine::after { content: ""; position: absolute; left: 50%; bottom: -21px; width: 56px; margin-left: -28px; height: 14px; background: var(--d); clip-path: polygon(0 0, 100% 0, 78% 100%, 22% 100%); }
+.machine.new { animation: clunk .34s cubic-bezier(.3,1.6,.5,1); }
+@keyframes clunk { from { transform: translateY(-26px) rotate(-2deg); } }
+.grip { display: flex; align-items: center; gap: 6px; font-weight: 700; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.grip span { flex: 1; }
+.lamp { width: 11px; height: 11px; border-radius: 50%; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
+.lamp.yes { background: #58e07c; box-shadow: 0 0 10px #58e07c; } .lamp.no { background: #ffd9d2; box-shadow: 0 0 8px #ffd9d2; }
+.machine p { font-size: 12.5px; margin-top: 4px; }
+.machine input, .machine textarea { width: 100%; margin-top: 8px; border: 0; border-radius: 4px; padding: 6px 8px; background: #fff; color: #17211f; font: 12.5px/1.35 var(--mono); resize: vertical; }
+.machine textarea { font-family: var(--body); min-height: 52px; }
+.machine input::placeholder, .machine textarea::placeholder { color: #66736f; }
+.flip { border: 0; border-radius: 4px; background: rgba(0,0,0,.28); color: #fff; font-size: 12px; padding: 2px 8px; margin-top: 7px; }
+.socket { flex: 0 0 auto; width: 128px; min-height: 104px; display: grid; place-items: center; text-align: center; padding: 8px; border: 2px dashed var(--line); border-radius: 8px; color: var(--ink-2); font-size: 13px; }
+.socket.small { width: 84px; }
+.can { border-color: var(--ink); color: var(--ink); }
+.over { background: var(--yellow) !important; color: var(--on-yellow) !important; border-style: solid; }
+.machine.over { outline: 4px solid var(--yellow); outline-offset: 2px; background: var(--c) !important; color: var(--t) !important; }
+.crate { position: absolute; bottom: 16px; left: 0; z-index: 3; width: 34px; height: 30px; margin-left: -17px; border-radius: 3px; background: linear-gradient(90deg, #b27a3c 0 45%, #e8c890 45% 55%, #b27a3c 55%); border: 2px solid #74481a; }
+.stamp { position: absolute; bottom: 52px; z-index: 4; transform: translateX(-50%) rotate(-7deg); padding: 3px 9px; border: 3px solid currentColor; border-radius: 5px; background: var(--card); color: var(--red); font: 800 17px var(--sign); white-space: nowrap; }
+.foot { margin-top: 11px; font-size: 13px; color: var(--ink-2); }
+.foot b { color: var(--ink); } .foot .bad { color: var(--red); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .foot .bad { color: #ff9a8a; } .stamp { color: #ff9a8a; } }
+.newline { width: 100%; padding: 20px; border: 2px dashed var(--line); border-radius: 10px; background: none; color: var(--ink-2); font-size: 14px; }
+.fixed li { margin: 3px 0; } .fixed code { font: 12.5px var(--mono); }
+
+/* agents */
+.agent { display: flex; align-items: center; gap: 9px; padding: 6px 4px; border-radius: 5px; cursor: pointer; }
+.agent:hover { background: var(--card); }
+.agent input { appearance: none; -webkit-appearance: none; flex: 0 0 auto; margin: 0; width: 34px; height: 19px; border-radius: 10px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; }
+.agent input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.agent input:checked { background: var(--green); } .agent input:checked::after { transform: translateX(15px); }
+.agent small { display: block; color: var(--ink-2); font-size: 12px; }
+
+/* bench */
+.bench { grid-area: bench; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--panel); border-top: 3px solid var(--line); }
+.bench select, .bench input { border: 1px solid var(--line); border-radius: 6px; background: var(--card); padding: 8px 10px; }
+.bench input { flex: 1; min-width: 80px; font: 13px var(--mono); }
+.bench output { flex: 0 1 38%; font-size: 13px; }
+
+.ghost { position: fixed; z-index: 99; width: 200px; pointer-events: none; left: 0; top: 0; }
+.ghost .part { transform: none; box-shadow: 0 5px 0 var(--d), 0 22px 24px rgba(0,0,0,.35); }
+body.dragging { cursor: grabbing; }
+dialog { width: min(760px, 92vw); max-height: 84vh; border: 0; border-radius: 12px; padding: 22px; background: var(--card); color: var(--ink); box-shadow: 0 24px 70px rgba(0,0,0,.45); }
+dialog::backdrop { background: rgba(10,16,16,.55); }
+dialog h2 { font-size: 23px; margin-bottom: 6px; }
+dialog pre { max-height: 220px; overflow: auto; background: var(--panel); border-radius: 6px; padding: 10px; font: 12px/1.45 var(--mono); }
+.ship { margin: 12px 0; } .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+.toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 90; max-width: 80vw; padding: 10px 16px; border-radius: 8px; background: #17211f; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.toast.err { background: var(--red-d); } .toast:empty { display: none; }
+
+@media (max-width: 960px) {
+  html, body { height: auto; }
+  body { grid-template: auto auto auto auto auto / minmax(0, 1fr); grid-template-areas: "top" "bin" "floor" "dock" "bench"; }
+  header { flex-wrap: wrap; } header .path { flex-basis: 100%; order: 9; }
+  .bin { display: flex; gap: 18px; overflow-x: auto; padding-bottom: 12px; }
+  .shelf { flex: 0 0 210px; margin: 0; max-height: 250px; overflow-y: auto; } .part { touch-action: pan-x pan-y; }
+  .bench { position: sticky; bottom: 0; flex-wrap: wrap; z-index: 5; } .bench output { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>hook-factory studio</h1>
+  <span class="path" id="project"></span>
+  <button class="btn" id="undo" title="Undo (⌘Z / Ctrl+Z)" disabled>Undo</button>
+  <button class="btn" id="save" title="Save (⌘S / Ctrl+S)" disabled>Saved</button>
+  <button class="btn go" id="ship">Ship to agents</button>
+</header>
+<div class="stripe"></div>
+<aside class="bin" id="bin" aria-label="Parts"></aside>
+<main id="floor"></main>
+<aside class="dock" id="dock" aria-label="Agents"></aside>
+<form class="bench" id="bench">
+  <h2>Test</h2>
+  <select id="kind" aria-label="What the agent does">
+    <option value="shell">Runs a command</option><option value="edit">Edits a file</option><option value="read">Reads a file</option>
+    <option value="prompt">Gets a prompt</option><option value="stop">Tries to stop</option>
+  </select>
+  <input id="crate-text" aria-label="Test input" value="sudo rm -rf /" spellcheck="false" autocomplete="off">
+  <button class="btn go">Send it through</button>
+  <output id="verdict" class="muted">Nothing is really run.</output>
+</form>
+<dialog id="dialog"></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (m) => `&#${m.charCodeAt(0)};`)
+const clone = (v) => JSON.parse(JSON.stringify(v))
+const token = document.querySelector('meta[name=studio-token]').content
+
+async function api(path, body) {
+  const res = await fetch(`/api/${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-studio-token': token, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body && JSON.stringify(body),
+  }).catch(() => { throw new Error('The studio is not running any more. Start it again with `hook-factory studio`.') })
+  const v = await res.json()
+  if (!res.ok) throw new Error(v.error)
+  return v
+}
+
+/* ------------------------------------------------------------- the parts */
+const TRIGGERS = {
+  preToolUse: 'Before a tool runs', userPromptSubmit: 'When you send a prompt', stop: 'When it tries to stop',
+  postToolUse: 'After a tool runs', sessionStart: 'When a session starts', preShell: 'Before a shell command',
+  preReadFile: 'Before it reads a file', postFileEdit: 'After it edits a file', postShell: 'After a shell command',
+  postToolUseFailure: 'When a tool fails', permissionRequest: 'When it needs permission', sessionEnd: 'When a session ends',
+  preModel: 'Before the model is called', postModel: 'After the model answers', subagentStart: 'When a subagent starts',
+  subagentStop: 'When a subagent stops', preCompact: 'Before compaction', postCompact: 'After compaction', notification: 'On a notification',
+}
+const COMMON = 5
+const CHECKS = {
+  shell: ['Runs a command', 'sudo  or  /rm\\s+-rf/'], edit: ['Edits a file', 'migrations/**'], read: ['Reads a file', '.env*'],
+  path: ['Touches a path', 'infra/**'], prompt: ['Prompt says', 'production'], content: ['Contains text', 'TODO  or  /api[_-]key/i'],
+  tool: ['Uses this tool', 'WebFetch'], mcp: ['Uses an MCP server', 'github  (empty = any)'],
+}
+const ACTIONS = {
+  deny: ['Block it', 'Tell the agent why', 'BLOCKED'], ask: ['Ask me first', 'Reason (optional)', 'ASKS YOU'],
+  warn: ['Warn me', 'What should it say?', 'WARNS'], inject: ['Tell the agent', 'Text added to its context', 'NOTE ADDED'],
+  keepGoing: ['Keep it working', 'What is left to do?', 'KEEPS GOING'], allow: ['Approve it', 'Reason (optional)', 'APPROVED'],
+  notify: ['Notify me', 'Desktop message', 'NOTIFIES'],
+}
+const BLUEPRINTS = [
+  { name: 'No sudo', on: 'preToolUse', if: [{ type: 'shell', value: '/\\bsudo\\b/' }], then: { type: 'deny', text: 'No sudo from the agent. Ask me to run it.' } },
+  { name: 'Hands off migrations', on: 'preToolUse', if: [{ type: 'edit', value: 'migrations/**' }], then: { type: 'deny', text: 'Migrations are written by hand.' } },
+  { name: 'Keep .env private', on: 'preToolUse', if: [{ type: 'read', value: '.env*' }], then: { type: 'deny', text: 'Env files hold credentials. Use .env.example.' } },
+  { name: 'Careful with production', on: 'userPromptSubmit', if: [{ type: 'prompt', value: '/\\bprod(uction)?\\b/i' }], then: { type: 'inject', text: 'This may touch production. Show the plan before changing anything.' } },
+]
+
+/* ----------------------------------------------------------------- state */
+let info = { agents: [], catalog: [], fixed: [], fixedPlugins: [], triggers: {} }
+let doc = { rules: [], plugins: [], agents: [] }
+let saved = ''
+let past = []
+let selected = null
+let fresh = null // the block that just landed, for its animation and focus
+let busy = false
+
+const dirty = () => JSON.stringify(doc) !== saved
+function load(state) {
+  info = state
+  doc = { rules: state.rules, plugins: state.plugins, agents: state.agents.filter((a) => a.enabled).map((a) => a.id) }
+  saved = JSON.stringify(doc)
+}
+function remember(before = clone(doc)) { past.push(before); if (past.length > 100) past.shift() }
+function edit(fn) { remember(); fn(); render() }
+function undo() { if (!past.length) return; doc = past.pop(); render() }
+const rule = (id) => doc.rules.find((r) => r.id === id)
+
+function newRule(from = {}) {
+  const slug = (from.name ?? 'line').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+  let id = slug
+  for (let n = 2; rule(id); n++) id = `${slug}-${n}`
+  const r = { id, name: from.name ?? '', on: from.on ?? null, if: clone(from.if ?? []), then: clone(from.then ?? null) }
+  doc.rules.push(r)
+  selected = id
+  return r
+}
+
+/* What stops this line being saved, in the order you would fix it. */
+function missing(r) {
+  if (!r.on) return 'Needs a trigger: drop a yellow block at the start.'
+  if (!r.then) return 'Needs an action: drop a block at the end.'
+  if (r.then.type === 'keepGoing' && !['stop', 'subagentStop'].includes(r.on)) return '"Keep it working" only works with a "tries to stop" trigger.'
+  const blank = r.if.find((c) => ['path', 'prompt', 'content', 'tool'].includes(c.type) && !c.value)
+  if (blank) return `"${CHECKS[blank.type][0]}" is empty.`
+  if (!['ask', 'allow'].includes(r.then.type) && !r.then.text?.trim()) return `"${ACTIONS[r.then.type][0]}" needs a message.`
+  return ''
+}
+
+/* Where the line works. A deny an agent ignores is the bug nobody notices. */
+function coverage(r) {
+  const on = info.agents.filter((a) => doc.agents.includes(a.id))
+  if (!on.length) return '<span class="bad">No agents are switched on.</span>'
+  const never = on.filter((a) => !a.events.includes(r.on))
+  const asking = r.then.type === 'ask'
+  const able = asking ? 'asks' : 'blocking'
+  const weak = asking || ['deny', 'keepGoing'].includes(r.then.type) ? on.filter((a) => a.events.includes(r.on) && !a[able].includes(r.on)) : []
+  const good = on.length - never.length - weak.length
+  const names = (list) => esc(list.map((a) => a.name).join(', '))
+  return [
+    `<b>Works on ${good} of ${on.length} agents.</b>`,
+    weak.length ? `<span class="bad">${asking ? "Won't ask, just carries on" : "Can't stop"}:</span> ${names(weak)}.` : '',
+    never.length ? `<span class="bad">Never triggers:</span> ${names(never)}.` : '',
+  ].join(' ')
+}
+
+/* ---------------------------------------------------------------- render */
+const part = (kind, value, label, sub = '', cls = '') =>
+  `<button class="part k-${kind} ${cls}" data-kind="${kind}" data-value="${esc(value)}">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>`
+
+function renderBin() {
+  const triggers = Object.keys(TRIGGERS).map((t) => part('on', t, TRIGGERS[t]))
+  $('bin').innerHTML = `
+    <section class="shelf"><h2>Ready-made lines</h2><div class="parts">${BLUEPRINTS.map((b, i) => part('line', i, b.name)).join('')}</div></section>
+    <section class="shelf"><h2>When</h2><div class="parts">${triggers.slice(0, COMMON).join('')}</div>
+      <details><summary>More triggers</summary><div class="parts">${triggers.slice(COMMON).join('')}</div></details></section>
+    <section class="shelf"><h2>If</h2><div class="parts">${Object.entries(CHECKS).map(([k, [l]]) => part('if', k, l)).join('')}</div></section>
+    <section class="shelf"><h2>Then</h2><div class="parts">${Object.entries(ACTIONS).map(([k, [l]]) => part('then', k, l, '', `a-${k}`)).join('')}</div></section>
+    <section class="shelf"><h2>Guards</h2><div class="parts">${info.catalog.map((p) => part('guard', p.name, p.name, p.description)).join('')}</div></section>`
+}
+
+const machine = (kind, i, cls, title, body) => `
+  <div class="machine k-${kind} ${cls}" data-slot="${kind}" data-i="${i}">
+    <div class="grip" data-move="${kind}" data-i="${i}"><i class="lamp"></i><span>${esc(title)}</span>
+      <button class="x" data-remove="${kind}" data-i="${i}" aria-label="Remove ${esc(title)}">×</button></div>${body}</div>`
+
+function renderLine(r) {
+  const m = missing(r)
+  const checks = r.if.map((c, i) => machine('if', i, '', CHECKS[c.type][0], `
+    <input data-edit="if" data-i="${i}" value="${esc(c.value)}" placeholder="${esc(CHECKS[c.type][1])}" aria-label="${esc(CHECKS[c.type][0])}" spellcheck="false">
+    <button class="flip" data-flip="${i}" aria-pressed="${!!c.not}">${c.not ? 'must not match' : 'must match'}</button>`)).join('')
+  return `<section class="line ${selected === r.id ? 'sel' : ''} ${r.enabled === false ? 'off' : ''}" data-line="${esc(r.id)}">
+    <div class="line-head">
+      <input type="text" data-edit="name" value="${esc(r.name)}" placeholder="Name this line" aria-label="Line name">
+      <button class="btn" data-toggle>${r.enabled === false ? 'Switch on' : 'Switch off'}</button>
+      <button class="btn" data-scrap>Delete</button>
+    </div>
+    <div class="track"><div class="belt"></div>
+      ${r.on ? machine('on', 0, '', TRIGGERS[r.on], `<p>${esc(info.triggers[r.on])}</p>`) : '<div class="socket" data-slot="on">Drop a “when” block</div>'}
+      ${checks}<div class="socket small" data-slot="if" data-i="${r.if.length}">${r.if.length ? 'and…' : 'Add an “if”'}</div>
+      ${r.then ? machine('then', 0, `a-${r.then.type}`, ACTIONS[r.then.type][0], `<textarea data-edit="then" placeholder="${esc(ACTIONS[r.then.type][1])}" aria-label="Message">${esc(r.then.text)}</textarea>`)
+        : '<div class="socket" data-slot="then">Drop a “then” block</div>'}
+    </div>
+    <p class="foot">${m ? `<span class="bad">${esc(m)}</span>` : coverage(r)}</p>
+  </section>`
+}
+
+function renderFloor() {
+  const locked = info.fixedPlugins.map((p) => `<span class="guard" data-guard="${esc(p)}" title="Switched on in your config file">${esc(p)}<small>in config</small></span>`).join('')
+  const guards = locked + doc.plugins.filter((p) => !info.fixedPlugins.includes(p)).map((p) => `<span class="guard" data-guard="${esc(p)}">${esc(p)}<button class="x" data-unguard="${esc(p)}" aria-label="Remove ${esc(p)}">×</button></span>`).join('')
+  $('floor').innerHTML = `
+    <div class="rack" data-slot="guard">${guards || '<span class="muted">Drop guards here. They watch every line.</span>'}</div>
+    ${doc.rules.map(renderLine).join('')}
+    <button class="newline" data-slot="line">${doc.rules.length ? 'Drop any block here to start another line' : 'Drag a ready-made line here, or drop any block to start your own'}</button>
+    ${info.fixed.length ? `<details class="fixed"><summary>${info.fixed.length} hooks written in your config file (edit them there)</summary>
+      <ul>${info.fixed.map((h) => `<li><code>${esc(h.id)}</code> ${esc(h.name)}</li>`).join('')}</ul></details>` : ''}`
+  for (const t of document.querySelectorAll('.track')) t.style.setProperty('--w', `${t.scrollWidth}px`)
+  if (fresh) {
+    const el = document.querySelector(fresh)
+    el?.classList.add('new')
+    el?.querySelector('input, textarea')?.focus({ preventScroll: true })
+    el?.closest('.line')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    fresh = null
+  }
+}
+
+function renderDock() {
+  const usable = info.agents.filter((a) => a.install !== 'none')
+  const row = (a) => `<label class="agent"><input type="checkbox" data-agent="${esc(a.id)}" ${doc.agents.includes(a.id) ? 'checked' : ''}>
+    <span>${esc(a.name)}${a.install === 'snippet' ? '<small>you paste its config</small>' : ''}</span></label>`
+  const here = usable.filter((a) => a.found || doc.agents.includes(a.id))
+  const rest = usable.filter((a) => !here.includes(a))
+  $('dock').innerHTML = `<h2>Agents</h2>${here.map(row).join('') || '<p class="muted">None found on this computer.</p>'}
+    ${rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(row).join('')}</details>` : ''}`
+}
+
+function renderBar() {
+  $('undo').disabled = !past.length
+  $('save').disabled = !dirty()
+  $('save').textContent = dirty() ? 'Save' : 'Saved'
+}
+function render() { renderFloor(); renderDock(); renderBar() }
+
+let toastTimer
+function toast(text, err = false) {
+  $('toast').textContent = text
+  $('toast').classList.toggle('err', err)
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { $('toast').textContent = '' }, err ? 7000 : 3000)
+}
+
+/* ---------------------------------------------------------- placing parts */
+const at = (id, kind, i = 0) => `[data-line="${CSS.escape(id)}"] .machine[data-slot="${kind}"][data-i="${i}"]`
+
+/** Put a part on a line. `from` is set when it came off another spot. */
+function place(kind, value, lineId, index, from) {
+  if (kind === 'guard') {
+    if (info.fixedPlugins.includes(value)) return toast(`${value} is already switched on in your config file.`)
+    if (doc.plugins.includes(value)) return toast(`${value} is already installed.`)
+    return edit(() => doc.plugins.push(value))
+  }
+  edit(() => {
+    if (kind === 'line') {
+      const r = newRule(BLUEPRINTS[value])
+      fresh = at(r.id, 'then')
+      return
+    }
+    let block = kind === 'if' ? { type: value } : kind === 'then' ? { type: value, text: '' } : value
+    const target = rule(lineId) ?? newRule()
+    if (from) {
+      const src = rule(from.line)
+      if (kind === 'if') {
+        block = src.if.splice(from.i, 1)[0]
+        if (src === target && from.i < index) index--
+      } else {
+        block = kind === 'then' ? src.then : src.on
+        if (src !== target) src[kind] = null
+      }
+    }
+    if (kind === 'if') {
+      index = Math.min(index ?? target.if.length, target.if.length)
+      target.if.splice(index, 0, block)
+    } else if (kind === 'then') {
+      // Swapping the action keeps the message you already wrote.
+      if (!from && target.then?.text) block.text = target.then.text
+      target.then = block
+    } else target.on = block
+    selected = target.id
+    fresh = at(target.id, kind, kind === 'if' ? index : 0)
+  })
+}
+
+function remove(kind, lineId, i) {
+  edit(() => { const r = rule(lineId); if (kind === 'if') r.if.splice(i, 1); else r[kind] = null })
+}
+
+/* -------------------------------------------------------------- dragging */
+let drag = null
+let justDragged = false
+
+function dropTarget(x, y) {
+  const el = document.elementFromPoint(x, y)
+  if (!el) return null
+  const { kind } = drag
+  if (kind === 'guard') return el.closest('#floor') && { el: document.querySelector('.rack') }
+  if (el.closest('.newline')) return { el: el.closest('.newline'), line: null }
+  const line = kind !== 'line' && el.closest('.line')
+  // Open floor starts a new line for a new block; a block already in use is taken off.
+  if (!line) return el.closest('#floor') && !drag.from ? { el: document.querySelector('.newline'), line: null } : null
+  // Anywhere on a line works; it snaps to the nearest spot of the right kind.
+  const spots = [...line.querySelectorAll(`[data-slot="${kind}"]`)]
+  const near = spots.map((s) => { const b = s.getBoundingClientRect(); return [Math.abs(b.left + b.width / 2 - x), s] }).sort((a, b) => a[0] - b[0])[0][1]
+  return { el: near, line: line.dataset.line, i: Number(near.dataset.i ?? 0) }
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (e.button || busy || e.target.closest('.x')) return
+  const src = e.target.closest('.part, .grip')
+  if (!src) return
+  const grip = src.classList.contains('grip')
+  const line = src.closest('.line')?.dataset.line
+  const kind = grip ? src.dataset.move : src.dataset.kind
+  const i = Number(src.dataset.i ?? 0)
+  const r = grip && rule(line)
+  const value = grip ? (kind === 'if' ? r.if[i].type : kind === 'then' ? r.then.type : r.on) : src.dataset.value
+  drag = { kind, value, src, x: e.clientX, y: e.clientY, last: e.clientX, id: e.pointerId, from: grip ? { line, i } : undefined }
+})
+
+document.addEventListener('selectstart', (e) => { if (drag) e.preventDefault() })
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return
+  if (!drag.ghost) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return
+    const label = drag.from ? drag.src.querySelector('span').textContent : drag.src.firstChild.textContent
+    drag.ghost = document.createElement('div')
+    drag.ghost.className = 'ghost'
+    drag.ghost.innerHTML = part(drag.kind, '', label, '', drag.kind === 'then' ? `a-${drag.value}` : '')
+    document.body.append(drag.ghost)
+    document.body.classList.add('dragging')
+    for (const el of document.querySelectorAll(`.socket[data-slot="${drag.kind}"], .newline, .rack`)) {
+      if (el.matches('.rack') === (drag.kind === 'guard')) el.classList.add('can')
+    }
+  }
+  const tilt = Math.max(-14, Math.min(14, (e.clientX - drag.last) * 1.3))
+  drag.last = e.clientX
+  drag.ghost.style.transform = `translate(${e.clientX - 100}px, ${e.clientY - 18}px) rotate(${tilt}deg)`
+  document.querySelector('.over')?.classList.remove('over')
+  drag.over = dropTarget(e.clientX, e.clientY)
+  drag.over?.el.classList.add('over')
+  const floor = $('floor').getBoundingClientRect()
+  if (e.clientY > floor.bottom - 50) $('floor').scrollBy(0, 14)
+  else if (e.clientY < floor.top + 50) $('floor').scrollBy(0, -14)
+})
+
+function endDrag(drop) {
+  const d = drag
+  drag = null
+  if (!d?.ghost) return
+  justDragged = true // swallow the click that follows a drag
+  setTimeout(() => { justDragged = false })
+  d.ghost.remove()
+  document.body.classList.remove('dragging')
+  document.querySelectorAll('.can, .over').forEach((el) => el.classList.remove('can', 'over'))
+  if (!drop) return
+  if (d.over) place(d.kind, d.value, d.over.line, d.over.i, d.from)
+  else if (d.from) { remove(d.kind, d.from.line, d.from.i); toast('Removed. Undo brings it back.') }
+}
+document.addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.id) endDrag(true) })
+document.addEventListener('pointercancel', () => endDrag(false))
+
+/* ----------------------------------------------------- clicks and typing */
+$('bin').addEventListener('click', (e) => {
+  const p = e.target.closest('.part')
+  if (p && !justDragged && !busy) place(p.dataset.kind, p.dataset.value, selected)
+})
+
+$('floor').addEventListener('click', (e) => {
+  if (justDragged || busy) return
+  const t = e.target
+  const line = t.closest('.line')?.dataset.line
+  const hit = (sel) => t.closest(sel)
+  if (hit('[data-unguard]')) return edit(() => { doc.plugins = doc.plugins.filter((p) => p !== hit('[data-unguard]').dataset.unguard) })
+  if (hit('.newline')) return edit(() => { newRule() })
+  if (!line) return
+  if (hit('[data-remove]')) return remove(hit('[data-remove]').dataset.remove, line, Number(hit('[data-remove]').dataset.i))
+  if (hit('[data-flip]')) return edit(() => { const c = rule(line).if[hit('[data-flip]').dataset.flip]; c.not = !c.not || undefined })
+  if (hit('[data-toggle]')) return edit(() => { const r = rule(line); r.enabled = r.enabled === false ? undefined : false })
+  if (hit('[data-scrap]')) { edit(() => { doc.rules = doc.rules.filter((r) => r.id !== line) }); return toast('Line deleted. Undo brings it back.') }
+  select(line)
+})
+function select(id) {
+  selected = id
+  document.querySelectorAll('.line').forEach((l) => l.classList.toggle('sel', l.dataset.line === id))
+}
+
+let beforeTyping = null
+$('floor').addEventListener('focusin', (e) => {
+  if (!e.target.dataset.edit) return
+  beforeTyping = clone(doc)
+  select(e.target.closest('.line').dataset.line)
+})
+$('floor').addEventListener('input', (e) => {
+  const { edit: what, i } = e.target.dataset
+  if (!what) return
+  const lineEl = e.target.closest('.line')
+  const r = rule(lineEl.dataset.line)
+  if (what === 'name') r.name = e.target.value
+  else if (what === 'if') r.if[i].value = e.target.value
+  else r.then.text = e.target.value
+  const m = missing(r)
+  lineEl.querySelector('.foot').innerHTML = m ? `<span class="bad">${esc(m)}</span>` : coverage(r)
+  if (beforeTyping) { remember(beforeTyping); beforeTyping = null }
+  renderBar()
+})
+$('dock').addEventListener('change', (e) => {
+  const id = e.target.dataset.agent
+  edit(() => { doc.agents = e.target.checked ? [...doc.agents, id] : doc.agents.filter((a) => a !== id) })
+})
+
+/* ---------------------------------------------------------- save and ship */
+async function save() {
+  document.activeElement?.blur?.()
+  const broken = doc.rules.find(missing)
+  if (broken) { select(broken.id); toast(`${broken.name || 'A line'}: ${missing(broken)}`, true); return false }
+  try {
+    load(await api('save', doc))
+    render()
+    return true
+  } catch (e) { toast(e.message, true); return false }
+}
+$('save').onclick = async () => { if (await save()) toast('Saved to hooks.rules.json') }
+$('undo').onclick = undo
+
+$('ship').onclick = async () => {
+  if (dirty() && !(await save())) return
+  let plan
+  try { plan = await api('plan', {}) } catch (e) { return toast(e.message, true) }
+  const writes = plan.agents.flatMap((a) => a.writes.filter((w) => w.changed).map((w) => ({ ...w, name: a.name })))
+  const paste = plan.agents.flatMap((a) => a.paste.map((p) => ({ ...p, name: a.name })))
+  $('dialog').innerHTML = `
+    <h2>${writes.length ? `Update ${writes.length} config file${writes.length > 1 ? 's' : ''}?` : 'Every agent is up to date'}</h2>
+    <p class="muted">${writes.length ? 'Your own settings in these files stay as they are.' : 'Changes to a line work as soon as you save. You only ship again when you add a new trigger or agent.'}</p>
+    ${writes.map((w) => `<details class="ship"><summary><b>${esc(w.name)}</b> <code>${esc(w.path)}</code></summary><pre>${esc(w.diff)}</pre></details>`).join('')}
+    ${paste.map((p) => `<details class="ship"><summary><b>${esc(p.name)}</b> needs a paste into <code>${esc(p.path)}</code></summary><p class="muted">${esc(p.instructions)}</p><pre>${esc(p.content)}</pre></details>`).join('')}
+    <div class="row"><button class="btn" data-close>${writes.length ? 'Cancel' : 'Close'}</button>${writes.length ? '<button class="btn go" data-sync>Update files</button>' : ''}</div>`
+  $('dialog').showModal()
+}
+$('dialog').addEventListener('click', async (e) => {
+  if (e.target === $('dialog') || e.target.closest('[data-close]')) return $('dialog').close()
+  const go = e.target.closest('[data-sync]')
+  if (!go) return
+  go.disabled = true
+  try {
+    const { written } = await api('sync', {})
+    toast(`${written.length} file${written.length === 1 ? '' : 's'} updated`)
+  } catch (err) { toast(err.message, true) }
+  $('dialog').close()
+})
+
+/* ------------------------------------------------------------ test bench */
+const SAMPLES = { shell: 'sudo rm -rf /', edit: 'migrations/001_init.sql', read: '.env', prompt: 'deploy this to production', stop: '' }
+$('kind').onchange = () => {
+  $('crate-text').value = SAMPLES[$('kind').value]
+  $('crate-text').disabled = $('kind').value === 'stop'
+}
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+
+async function ride(lineEl, res, r) {
+  const track = lineEl.querySelector('.track')
+  const machines = [...track.querySelectorAll('.machine')]
+  const mid = (el) => el.offsetLeft + el.offsetWidth / 2
+  const end = track.scrollWidth - 26
+  const crate = document.createElement('div')
+  crate.className = 'crate'
+  track.append(crate)
+  let x = 20
+  const go = async (to) => {
+    await crate.animate([{ left: `${x}px` }, { left: `${to}px` }], { duration: calm.matches ? 0 : Math.max(120, Math.abs(to - x) * 1.7), fill: 'forwards' }).finished
+    x = to
+  }
+  track.classList.add('running')
+  const lamp = (el, ok) => el?.querySelector('.lamp').classList.add(ok ? 'yes' : 'no')
+  const [first, ...rest] = machines
+  if (res.state === 'other-trigger') { lamp(first, false); crate.style.opacity = .45; await go(end) }
+  else {
+    await go(mid(first)); lamp(first, true)
+    const checks = rest.filter((m) => m.dataset.slot === 'if')
+    for (const [i, m] of checks.entries()) {
+      await go(mid(m))
+      const ok = res.state === 'fired' || i < res.failed
+      lamp(m, ok)
+      if (!ok) { crate.style.opacity = .45; break }
+    }
+    if (res.state !== 'fired') await go(end)
+    else {
+      const act = rest.find((m) => m.dataset.slot === 'then')
+      await go(mid(act)); lamp(act, true)
+      const stamp = document.createElement('div')
+      stamp.className = 'stamp'
+      stamp.textContent = ACTIONS[r.then.type][2]
+      stamp.style.left = `${mid(act)}px`
+      track.append(stamp)
+      if (!calm.matches) stamp.animate([{ scale: 2.6, opacity: 0 }, { scale: 1, opacity: 1 }], { duration: 190, easing: 'ease-in' })
+      if (r.then.type === 'deny') await crate.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(34px) rotate(38deg)', opacity: 0 }], { duration: calm.matches ? 0 : 380, fill: 'forwards', easing: 'ease-in' }).finished
+      else await go(end)
+    }
+  }
+  track.classList.remove('running')
+}
+
+$('bench').onsubmit = async (e) => {
+  e.preventDefault()
+  if (busy) return
+  renderFloor()
+  busy = true
+  try {
+    const kind = $('kind').value
+    const { lines, machines } = await api('try', { rules: doc.rules, plugins: doc.plugins, kind, text: $('crate-text').value })
+    $('verdict').textContent = 'On the belt…'
+    for (const m of machines) if (m.state !== 'passed') document.querySelector(`[data-guard="${CSS.escape(m.name)}"]`)?.setAttribute('data-state', m.state)
+    await Promise.all(lines.filter((l) => ['fired', 'passed', 'other-trigger'].includes(l.state)).map((l) => ride(document.querySelector(`[data-line="${CSS.escape(l.id)}"]`), l, rule(l.id))))
+    const fired = lines.filter((l) => l.state === 'fired').map((l) => rule(l.id))
+    const blockers = [...machines.filter((m) => m.state === 'blocked').map((m) => m.name), ...fired.filter((r) => r.then.type === 'deny').map((r) => r.name || 'an unnamed line')]
+    const others = fired.filter((r) => r.then.type !== 'deny').map((r) => r.name || 'an unnamed line')
+    const maybe = machines.filter((m) => m.state === 'would-run').map((m) => m.name)
+    const broken = lines.filter((l) => l.state === 'broken').length
+    const custom = info.fixed.filter((h) => !h.plugin).length
+    $('verdict').textContent = [
+      blockers.length ? `Blocked by ${blockers.join(', ')}.` : 'Not blocked.',
+      others.length ? `Also acted: ${others.join(', ')}.` : '',
+      maybe.length ? `Would also run: ${maybe.join(', ')}.` : '',
+      custom && !blockers.length ? `Your config file has ${custom} more hook${custom > 1 ? 's' : ''} not tested here.` : '',
+      broken ? `${broken} unfinished line${broken > 1 ? 's' : ''} skipped.` : '',
+    ].filter(Boolean).join(' ')
+  } catch (err) { toast(err.message, true) }
+  busy = false
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && drag) return endDrag(false)
+  if (!(e.metaKey || e.ctrlKey)) return
+  if (e.key === 's') { e.preventDefault(); if (dirty()) $('save').onclick() }
+  // Inside a text box, undo belongs to the text.
+  if (e.key === 'z' && !e.shiftKey && !e.target.matches('input, textarea')) { e.preventDefault(); if (!busy) undo() }
+})
+addEventListener('beforeunload', (e) => { if (dirty()) e.preventDefault() })
+
+try {
+  load(await api('state'))
+  $('project').textContent = info.project
+  renderBin()
+  render()
+} catch (e) { toast(e.message, true) }
+</script>
+</body>
+</html>

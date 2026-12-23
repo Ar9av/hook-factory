@@ -374,6 +374,13 @@ export const BUILTIN_PLUGINS = {
 
 export type BuiltinPluginName = keyof typeof BUILTIN_PLUGINS
 
+/** A built-in plugin with its default options, or undefined if it can't run without some. */
+export function builtinPlugin(name: string): Plugin | undefined {
+  const entry = PLUGIN_CATALOG.find((p) => p.name === name)
+  if (!entry || entry.needsOptions) return undefined
+  return (BUILTIN_PLUGINS[entry.name] as () => Plugin)()
+}
+
 /** Metadata for `hf list --plugins` and `hf add`. */
 export const PLUGIN_CATALOG: { name: BuiltinPluginName; description: string; needsOptions: boolean; example: string }[] = [
   { name: 'secret-guard', description: 'Block writes containing credentials and reads of .env / key files', needsOptions: false, example: 'secretGuard()' },
