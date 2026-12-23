@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { BUILTIN_ADAPTERS, buildRegistry, resolveAgentId } from '../dist/adapters/index.js'
 import { CANONICAL_EVENTS, BLOCKABLE_EVENTS, match } from '../dist/index.js'
+import { dispatch } from '../dist/core/runtime.js'
+import { dangerousCommands } from '../dist/plugins/index.js'
 
 const registry = buildRegistry()
 
@@ -325,4 +327,55 @@ test('copilot denies with exit 0 and the flat JSON each event documents', () => 
   assert.deepEqual(emit('github-copilot', 'permissionRequest'), { code: 0, stdout: { behavior: 'deny', message: REASON } })
   assert.deepEqual(emit('github-copilot', 'stop'), stop)
   assert.deepEqual(emit('github-copilot', 'subagentStop'), stop)
+})
+
+test('copilot config is versioned, with flat entries under `hooks`', () => {
+  const hooks = [hook('preToolUse', { toolMatcher: 'bash' }), hook('notification', { toolMatcher: 'bash' })]
+  const entry = (e, extra) => ({
+    type: 'command',
+    ...extra,
+    bash: `hf run --agent github-copilot --event ${e}`,
+    timeoutSec: 30,
+    _hookFactory: true,
+  })
+  const events = { preToolUse: [entry('preToolUse', { matcher: 'bash' })], notification: [entry('notification')] }
+
+  const project = render('github-copilot', hooks).files[0]
+  const old = { preToolUse: [{ matcher: '*', hooks: [], _hookFactory: true }] }
+  assert.deepEqual(project.apply(old), { version: 1, hooks: events })
+  assert.deepEqual(project.apply(project.apply(old)), { version: 1, hooks: events })
+  assert.deepEqual(project.revert(old), {})
+
+  const user = render('github-copilot', hooks, 'user').files[0]
+  assert.deepEqual(user.apply({ model: 'm' }), { model: 'm', hooks: events })
+  assert.deepEqual(user.revert(user.apply({ model: 'm' })), { model: 'm' })
+})
+
+test('copilot guards see toolArgs, from stdin through to the deny', async () => {
+  const adapter = registry.get('github-copilot')
+  const plugin = dangerousCommands()
+  const config = { agents: [adapter.id], hooks: plugin.hooks, projectDir: '/x' }
+  const args = { command: 'rm -rf /' }
+  for (const toolArgs of [args, JSON.stringify(args)]) {
+    const raw = { sessionId: 's', cwd: '/x', toolName: 'bash', toolArgs }
+    const { event, decision } = await dispatch({ config, adapter, nativeEvent: 'preToolUse', raw })
+    assert.deepEqual([event.toolName, event.command, event.sessionId], ['bash', 'rm -rf /', 's'])
+    const out = adapter.emit(decision, event)
+    assert.equal(out.code, 0)
+    assert.deepEqual(JSON.parse(out.stdout), { permissionDecision: 'deny', permissionDecisionReason: decision.reason })
+  }
+  assert.equal(adapter.parse({ toolName: 'bash', toolArgs: 'not json' }, 'preToolUse').toolInput, undefined)
+  const toolResult = { resultType: 'success', textResultForLlm: 'ok' }
+  assert.deepEqual(adapter.parse({ toolResult }, 'postToolUse').toolOutput, toolResult)
+})
+
+test('copilot ask and allow use the flat fields', () => {
+  for (const kind of ['ask', 'allow']) {
+    assert.deepEqual(emit('github-copilot', 'preToolUse', { kind, reason: REASON }), {
+      code: 0,
+      stdout: { permissionDecision: kind, permissionDecisionReason: REASON },
+    })
+  }
+  assert.deepEqual(emit('github-copilot', 'permissionRequest', { kind: 'allow' }), { code: 0, stdout: { behavior: 'allow' } })
+  assert.deepEqual(emit('github-copilot', 'permissionRequest', { kind: 'ask' }), { code: 0, stdout: undefined })
 })

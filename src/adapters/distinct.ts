@@ -377,8 +377,9 @@ export const kimiCode: Adapter = {
 }
 
 // --- GitHub Copilot --------------------------------------------------------
-// `.github/hooks/*.json`; command hooks use a `bash` key, timeouts are
-// `timeoutSec`, and both camelCase and PascalCase event names are accepted.
+// `.github/hooks/*.json` is `{ version: 1, hooks: { <event>: [{ bash, matcher }] } }`:
+// flat entries, no matcher/hooks nesting. Timeouts are `timeoutSec`, and both
+// camelCase and PascalCase event names are accepted.
 
 const COPILOT_EVENTS: Partial<Record<CanonicalEvent, string>> = {
   sessionStart: 'sessionStart',
@@ -393,6 +394,18 @@ const COPILOT_EVENTS: Partial<Record<CanonicalEvent, string>> = {
   preCompact: 'preCompact',
   notification: 'notification',
   stop: 'agentStop',
+}
+// Other events match on something else (`notification_type`, agent name) or on nothing.
+const COPILOT_TOOL_EVENTS = ['preToolUse', 'postToolUse', 'permissionRequest']
+
+/** `toolArgs` is typed `unknown`; accept a JSON-encoded string so a guard never misses the command. */
+function copilotArgs(args: unknown): unknown {
+  if (typeof args !== 'string') return args
+  try {
+    return JSON.parse(args)
+  } catch {
+    return undefined
+  }
 }
 
 export const githubCopilot: Adapter = {
@@ -417,30 +430,30 @@ export const githubCopilot: Adapter = {
       const native = COPILOT_EVENTS[hook.event]
       if (!native) continue
       eventMap[native] ??= []
-      const matcher = regexMatcher(hook.toolMatcher) // compiled as `^(?:PATTERN)$`, so `*` is invalid
+      // Compiled as `^(?:PATTERN)$`, so `*` is invalid.
+      const matcher = COPILOT_TOOL_EVENTS.includes(native) ? regexMatcher(hook.toolMatcher) : undefined
       const entry = tag({
+        type: 'command',
         ...(matcher ? { matcher } : {}),
-        hooks: [
-          {
-            type: 'command',
-            bash: `${ctx.runner} run --agent github-copilot --event ${native}`,
-            timeoutSec: Math.ceil((hook.timeoutMs ?? 30_000) / 1000),
-          },
-        ],
+        bash: `${ctx.runner} run --agent github-copilot --event ${native}`,
+        timeoutSec: Math.ceil((hook.timeoutMs ?? 30_000) / 1000),
       })
       if (!eventMap[native]!.some((e) => JSON.stringify(e) === JSON.stringify(entry))) eventMap[native]!.push(entry)
     }
     const userScope = ctx.scope === 'user'
     const file = userScope ? '~/.copilot/settings.json' : '.github/hooks/hook-factory.json'
-    // The repo file needs `version` and `hooks`; older versions wrote events at its root.
-    const root = userScope ? {} : { version: 1 }
+    // Older versions wrote project events at the file root; sweep those up.
+    const clean = (existing: unknown) => (userScope ? existing : revertEventMap(existing, null))
     return {
       files: [
         {
           path: expandPath(file, ctx.projectDir),
           format: 'json',
-          apply: (existing) => ({ ...root, ...mergeEventMap(revertEventMap(existing, null), 'hooks', eventMap) }),
-          revert: (existing) => revertEventMap(revertEventMap(existing, null), 'hooks'),
+          apply: (existing) => ({
+            ...(userScope ? {} : { version: 1 }),
+            ...mergeEventMap(clean(existing), 'hooks', eventMap),
+          }),
+          revert: (existing) => revertEventMap(clean(existing), 'hooks'),
         },
       ],
       snippets: [],
@@ -450,20 +463,27 @@ export const githubCopilot: Adapter = {
   parse(raw, nativeEvent) {
     const canonical = (Object.entries(COPILOT_EVENTS).find(([, v]) => v === nativeEvent)?.[0] as CanonicalEvent) ?? 'preToolUse'
     // Copilot's camelCase events use camelCase field names too.
-    let input = raw.tool_input ?? raw.toolArgs ?? raw.toolInput
-    if (typeof input === 'string') {
-      try {
-        input = JSON.parse(input)
-      } catch {
-        // Not JSON: leave it, and claudeStyleParse drops a non-object.
-      }
+    const merged = {
+      ...raw,
+      tool_name: raw.tool_name ?? raw.toolName,
+      tool_input: copilotArgs(raw.tool_input ?? raw.toolArgs ?? raw.toolInput),
+      tool_output: raw.tool_result ?? raw.toolResult,
     }
-    const merged = { ...raw, tool_name: raw.tool_name ?? raw.toolName, tool_input: input }
     return claudeStyleParse(merged, nativeEvent, 'github-copilot', canonical)
   },
   emit(decision, ev) {
+    if (decision?.kind === 'allow' || decision?.kind === 'ask') {
+      const { kind, reason } = decision
+      if (ev.event === 'preToolUse') {
+        return { code: 0, stdout: JSON.stringify({ permissionDecision: kind, permissionDecisionReason: reason }) }
+      }
+      // `ask` has no spelling here: no output falls through to the normal prompt.
+      if (ev.event === 'permissionRequest') {
+        return kind === 'allow' ? { code: 0, stdout: JSON.stringify({ behavior: 'allow' }) } : { code: 0 }
+      }
+    }
     if (decision?.kind !== 'deny') return claudeStyleEmit(decision, ev)
-    // Exit 2 also denies, but only exit 0 has its JSON, and so the reason, read.
+    // The reason only reaches the agent through these fields; stderr is not read for it.
     const { reason } = decision
     switch (ev.event) {
       case 'preToolUse':
